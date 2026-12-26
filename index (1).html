@@ -33,7 +33,7 @@ const PUSH_BOOST = 1.3;    // launch strength when you let go
 const MAX_SPEED = 8;
 const GRAVITY = 9.0;
 const WALL_BOUNCE = 0.8;   // 0 = no bounce, 1 = full bounce
-const HEAD_R = 0.18, BELLY_R = 0.3, BELLY_DROP = 0.65;
+const HEAD_R = 0.18, BELLY_R = 0.25, BELLY_DROP = 0.25;
 
 // ---------- Renderer / scene ----------
 const renderer = new THREE.WebGLRenderer({antialias:true});
@@ -536,7 +536,7 @@ let holsterSide = 1;
 function holsterPose(){
   const e = new THREE.Euler().setFromQuaternion(camera.getWorldQuaternion(new THREE.Quaternion()), 'YXZ');
   const q = new THREE.Quaternion().setFromAxisAngle(V(0,1,0), e.y);
-  const p = V(0.24*holsterSide, -0.5, -0.18).applyQuaternion(q).add(headWorld());
+  const p = V(0.26*holsterSide, -0.28, -0.2).applyQuaternion(q).add(headWorld());
   return {p, q: q.multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI/2,0,0)))};
 }
 
