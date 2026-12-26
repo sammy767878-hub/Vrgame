@@ -18,7 +18,8 @@
 <body>
 <div id="info"><b>Bounce Blaster VR</b><br>
 Open this in your VR headset's browser and press <b>ENTER VR</b>.<br>
-Pick a gun and press <b>START</b>. Hold <b>GRIP</b> by your side to grab it. <b>TRIGGER</b> shoots. <b>A/X</b> or point down reloads. Right stick turns. <b>B/Y</b> opens the menu.</div>
+Pick a gun and press <b>START</b>. Hold <b>GRIP</b> by your side to grab it. <b>TRIGGER</b> shoots. <b>A/X</b> or point down reloads. Right stick turns. <b>Y</b> opens the camera menu. <b>B</b> changes guns.
+<div id="videos"></div></div>
 
 <script type="module">
 import * as THREE from 'three';
@@ -121,10 +122,12 @@ function pushOut(p, r, box){
 }
 
 // ---------- Sound ----------
-let actx, noise;
+let actx, noise, master, recAudio;
 function initAudio(){
   if (actx) return;
   actx = new AudioContext();
+  master = actx.createGain(); master.connect(actx.destination);
+  recAudio = actx.createMediaStreamDestination(); master.connect(recAudio);
   noise = actx.createBuffer(1, actx.sampleRate*0.4, actx.sampleRate);
   const d = noise.getChannelData(0);
   for (let i=0;i<d.length;i++) d[i] = (Math.random()*2-1)*Math.pow(1-i/d.length,3);
@@ -134,7 +137,7 @@ function burst(freq, vol){
   const s = actx.createBufferSource(); s.buffer = noise;
   const f = actx.createBiquadFilter(); f.type='lowpass'; f.frequency.value=freq;
   const g = actx.createGain(); g.gain.value = vol;
-  s.connect(f).connect(g).connect(actx.destination); s.start();
+  s.connect(f).connect(g).connect(master); s.start();
 }
 function tone(freq, dur, vol, type='square'){
   if (!actx) return;
@@ -142,7 +145,7 @@ function tone(freq, dur, vol, type='square'){
   o.type = type; o.frequency.setValueAtTime(freq,t);
   o.frequency.exponentialRampToValueAtTime(freq*0.4, t+dur);
   g.gain.setValueAtTime(vol,t); g.gain.exponentialRampToValueAtTime(0.001, t+dur);
-  o.connect(g).connect(actx.destination); o.start(); o.stop(t+dur);
+  o.connect(g).connect(master); o.start(); o.stop(t+dur);
 }
 renderer.xr.addEventListener('sessionstart', () => { initAudio(); actx.resume(); document.getElementById('info').hidden = true; });
 renderer.xr.addEventListener('sessionend', () => { document.getElementById('info').hidden = false; });
@@ -584,6 +587,8 @@ function drawBoard(){
   board.tex.needsUpdate = true;
 }
 
+let closePanel = () => {};
+
 // ---------- Start menu ----------
 const menu = new THREE.Group(); scene.add(menu);
 let picked = 'PISTOL', menuTitle = 'PICK YOUR GUN', menuWait = 0, menuPlaced = false;
@@ -617,7 +622,7 @@ function drawMenu(){
   }
 }
 function openMenu(text){
-  state = 'menu'; menuTitle = text; menuWait = 1.0; menuPlaced = false; menu.visible = false;
+  closePanel(); state = 'menu'; menuTitle = text; menuWait = 1.0; menuPlaced = false; menu.visible = false;
   clearFight(); hands.forEach(h => { h.holding = false; h.planted = false; h.fresh = true; });
   rig.position.set(0,0,4);
   hud.mesh.visible = false; vel.set(0,0,0); history = []; wasPlanted = false; drawMenu();
@@ -754,6 +759,120 @@ function turn(angle){
   hands.forEach(h => h.fresh = true);
 }
 
+// ---------- Video camera ----------
+const camCanvas = document.createElement('canvas');
+const camRenderer = new THREE.WebGLRenderer({canvas:camCanvas, antialias:false, preserveDrawingBuffer:true});
+camRenderer.setPixelRatio(1); camRenderer.setSize(640,360,false);
+const lens = new THREE.PerspectiveCamera(70, 16/9, 0.05, 100);
+
+const cam = new THREE.Group(); cam.visible = false; scene.add(cam);
+part(cam, box(0.17,0.11,0.05,0.012), poly, 0,0,0);
+part(cam, cyl(0.035,0.04), dark, 0,0,-0.045, Z);
+part(cam, new THREE.TorusGeometry(0.030,0.006,8,24), steel, 0,0,-0.066);
+part(cam, new THREE.CircleGeometry(0.026,24), black, 0,0,-0.0655, 0,Math.PI);
+part(cam, box(0.035,0.015,0.03,0.004), steel, 0.05,0.062,0);
+const camTex = new THREE.CanvasTexture(camCanvas); camTex.colorSpace = THREE.SRGBColorSpace;
+const screen = part(cam, new THREE.PlaneGeometry(0.15,0.084), new THREE.MeshBasicMaterial({map:camTex}), 0,0,0.027);
+lens.position.set(0,0,-0.075); cam.add(lens);
+const label = canvasPanel(0.17,0.032,340,64); label.mesh.position.set(0,-0.075,0.027); cam.add(label.mesh);
+
+let recorder = null, recStart = 0, camTimer = 0, videoCount = 0, labelText = '';
+function drawLabel(text){
+  if (text === labelText) return;
+  labelText = text;
+  const g = label.g;
+  g.fillStyle = recorder ? '#c62828' : '#10131f'; g.fillRect(0,0,340,64);
+  g.fillStyle = '#fff'; g.textAlign = 'center'; g.font = 'bold 30px sans-serif';
+  g.fillText(text, 170, 43); label.tex.needsUpdate = true;
+}
+function startRecording(){
+  try {
+    const stream = camCanvas.captureStream(0), video = stream.getVideoTracks()[0];
+    if (recAudio) stream.addTrack(recAudio.stream.getAudioTracks()[0].clone());
+    const type = ['video/webm;codecs=vp8,opus','video/webm','video/mp4'].find(t => MediaRecorder.isTypeSupported(t));
+    const chunks = [], r = new MediaRecorder(stream, type ? {mimeType:type} : {});
+    r.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+    r.onstop = () => {
+      stream.getTracks().forEach(t => t.stop());
+      if (!chunks.length) return;
+      const blob = new Blob(chunks, {type:r.mimeType});
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'vrclip' + (++videoCount) + (r.mimeType.includes('mp4') ? '.mp4' : '.webm');
+      a.textContent = 'SAVE VIDEO ' + videoCount;
+      a.style.cssText = 'display:block;margin-top:8px;padding:10px;background:#1f9d46;color:#fff;border-radius:8px;text-align:center';
+      document.getElementById('videos').appendChild(a);
+    };
+    r.start(1000);
+    r.video = video; recorder = r; recStart = performance.now(); tone(1000,0.1,0.15,'sine');
+  } catch (err) { recorder = null; drawLabel('CANNOT RECORD HERE'); }
+}
+function stopRecording(){
+  if (!recorder) return;
+  if (recorder.state !== 'inactive') recorder.stop();
+  recorder = null; labelText = ''; tone(500,0.15,0.15,'sine');
+}
+function updateCamera(dt){
+  const h = hands.find(x => x.source?.handedness === 'left');
+  if (!cam.visible || !h) return;
+  cam.position.copy(h.pos);
+  h.ctrl.getWorldQuaternion(cam.quaternion);
+  cam.position.add(V(0,0.06,-0.02).applyQuaternion(cam.quaternion));
+  h.mesh.visible = false;
+  if (recorder){
+    const t = Math.floor((performance.now()-recStart)/1000);
+    drawLabel('REC ' + Math.floor(t/60) + ':' + String(t%60).padStart(2,'0'));
+  } else if (labelText !== 'CANNOT RECORD HERE') drawLabel('TRIGGER TO RECORD');
+
+  camTimer -= dt;
+  if (camTimer > 0) return;
+  camTimer = 1/24;
+  const hidden = [screen, label.mesh, hud.mesh, hurtBall, menu, panel, ...lasers].filter(o => o.visible);
+  hidden.forEach(o => o.visible = false);
+  camRenderer.render(scene, lens);
+  hidden.forEach(o => o.visible = true);
+  camTex.needsUpdate = true;
+  recorder?.video.requestFrame?.();
+}
+
+// ---------- Item menu (Y button) ----------
+const panel = new THREE.Group(); panel.visible = false; scene.add(panel);
+const items = [];
+for (const [id,y] of [['CAMERA',0.065],['CLOSE',-0.065]]){
+  const b = canvasPanel(0.36,0.11,360,110);
+  b.mesh.position.set(0,y,0); b.mesh.userData.id = id; panel.add(b.mesh); items.push(b);
+}
+function drawItems(){
+  items.forEach(b => {
+    const id = b.mesh.userData.id;
+    b.g.fillStyle = id === 'CAMERA' ? '#2b5fd9' : '#2b3247'; b.g.fillRect(0,0,360,110);
+    b.g.strokeStyle = '#fff'; b.g.lineWidth = 6; b.g.strokeRect(0,0,360,110);
+    b.g.fillStyle = '#fff'; b.g.textAlign = 'center'; b.g.font = 'bold 40px sans-serif';
+    b.g.fillText(id === 'CAMERA' && cam.visible ? 'PUT CAMERA AWAY' : id, 180, 70);
+    b.tex.needsUpdate = true;
+  });
+}
+function togglePanel(){
+  panel.visible = !panel.visible;
+  if (!panel.visible) return;
+  const yaw = new THREE.Euler().setFromQuaternion(camera.getWorldQuaternion(new THREE.Quaternion()), 'YXZ').y;
+  const head = headWorld();
+  panel.position.set(head.x - Math.sin(yaw)*0.6, head.y, head.z - Math.cos(yaw)*0.6);
+  panel.rotation.y = yaw; panel.updateMatrixWorld(true);
+  hands.forEach(h => { h.planted = false; h.fresh = true; });
+  vel.set(0,0,0); history = []; wasPlanted = false; drawItems();
+}
+function useItem(id, h){
+  pulse(h,0.6,40); tone(700,0.08,0.15);
+  if (id === 'CAMERA'){
+    cam.visible = !cam.visible;
+    if (cam.visible){ const l = hands.find(x => x.source?.handedness === 'left'); if (l) l.holding = false; }
+    else stopRecording();
+  }
+  togglePanel();
+}
+renderer.xr.addEventListener('sessionend', () => { stopRecording(); cam.visible = false; panel.visible = false; });
+
 // ---------- Input ----------
 let holsterSide = 1;
 function holsterPose(){
@@ -780,8 +899,15 @@ function input(){
         else if (trig && !h.prev.trig && hit) press(hit.object.userData.button.id, h);
         h.prev.touch = touch?.id;
       }
+    } else if (panel.visible){
+      caster.set(h.ctrl.getWorldPosition(V()), V(0,0,-1).applyQuaternion(h.ctrl.getWorldQuaternion(new THREE.Quaternion())));
+      const hit = caster.intersectObjects(items.map(x => x.mesh))[0];
+      if (trig && !h.prev.trig && hit) useItem(hit.object.userData.id, h);
+      else if (b && !h.prev.b && h.source.handedness === 'left') togglePanel();
     } else {
-      if (gripDown && !h.prev.grip && !hands.some(o => o.holding)){
+      const holdingCam = cam.visible && h.source.handedness === 'left';
+      if (holdingCam && trig && !h.prev.trig){ recorder ? stopRecording() : startRecording(); pulse(h,0.5,60); }
+      if (!holdingCam && gripDown && !h.prev.grip && !hands.some(o => o.holding)){
         if (h.pos.distanceTo(gun.position) < 0.35){ h.holding = true; holsterSide = h.side; pulse(h,0.6,50); tone(320,0.06,0.2); }
       }
       if (!gripDown && h.holding){ h.holding = false; pulse(h,0.2,20); }
@@ -791,7 +917,10 @@ function input(){
         const fwd = V(0,0,-1).applyQuaternion(h.ctrl.getWorldQuaternion(new THREE.Quaternion()));
         if ((a && !h.prev.a) || fwd.y < -0.9) reload(h);
       }
-      if (b && !h.prev.b) openMenu('PICK YOUR GUN');
+      if (b && !h.prev.b){
+        if (h.source.handedness === 'left') togglePanel();
+        else openMenu('PICK YOUR GUN');
+      }
     }
 
     if (h.source.handedness === 'right'){
@@ -806,7 +935,7 @@ function input(){
 function updateVisuals(dt){
   for (let i=0;i<hands.length;i++){
     const h = hands[i];
-    lasers[i].visible = state === 'menu' && !!h.source;
+    lasers[i].visible = (state === 'menu' || panel.visible) && !!h.source;
     h.mesh.visible = !!h.source;
     if (!h.source) continue;
     h.mesh.position.copy(h.pos);
@@ -856,6 +985,7 @@ function updateVisuals(dt){
   }
 }
 
+closePanel = () => { panel.visible = false; };
 renderer.xr.addEventListener('sessionstart', () => openMenu('PICK YOUR GUN'));
 openMenu('PICK YOUR GUN');
 drawBoard();
@@ -869,7 +999,8 @@ renderer.setAnimationLoop(() => {
     rig.updateMatrixWorld(true);
     input();
     let planted = 0;
-    if (state === 'play') planted = moveWithHands(dt);
+    if (panel.visible) planted = 1;
+    else if (state === 'play') planted = moveWithHands(dt);
     else for (const h of hands){ h.pos.copy(handTarget(h)); h.planted = false; vel.x = vel.z = 0; }
     for (let i=0;i<3;i++) moveBody(dt/3, planted);
     if (rig.position.y < -8 || rig.position.y > 12){ rig.position.set(0,0,4); vel.set(0,0,0); hands.forEach(h => h.fresh = true); }
@@ -877,7 +1008,7 @@ renderer.setAnimationLoop(() => {
     if (state === 'menu'){
       menuWait -= dt;
       if (!menuPlaced && menuWait <= 0) placeMenu();
-    } else {
+    } else if (!panel.visible){
       updateEnemies(dt);
       updateBullets(dt);
       updateFoeShots(dt);
@@ -892,6 +1023,7 @@ renderer.setAnimationLoop(() => {
   } else rig.updateMatrixWorld(true);
 
   updateVisuals(dt);
+  if (renderer.xr.isPresenting) updateCamera(dt);
   renderer.render(scene, camera);
 });
 </script>
