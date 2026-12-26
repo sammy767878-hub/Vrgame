@@ -1,0 +1,649 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bounce Blaster VR</title>
+<style>
+  body{margin:0;overflow:hidden;background:#0b0f1a;font-family:sans-serif;color:#fff}
+  #info{position:fixed;top:12px;left:12px;right:12px;max-width:440px;background:#000a;padding:12px 16px;border-radius:10px;font-size:14px;line-height:1.5}
+</style>
+<script type="importmap">
+{"imports":{
+ "three":"https://cdn.jsdelivr.net/npm/three@0.161.0/build/three.module.js",
+ "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.161.0/examples/jsm/"
+}}
+</script>
+</head>
+<body>
+<div id="info"><b>Bounce Blaster VR</b><br>
+Open this in your VR headset's browser and press <b>ENTER VR</b>.<br>
+Push floor/walls with your hands to move. Hold <b>GRIP</b> at your hip to hold the pistol. <b>TRIGGER</b> shoots. <b>A/X</b> or point down reloads. Right stick turns. <b>B/Y</b> resets.</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { VRButton } from 'three/addons/webxr/VRButton.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+
+const V = (x=0,y=0,z=0) => new THREE.Vector3(x,y,z);
+
+// ---------- Tuning (change these to adjust the feel) ----------
+const HAND_R = 0.06;       // hand collision size
+const PUSH_BOOST = 1.3;    // launch strength when you let go
+const MAX_SPEED = 8;
+const GRAVITY = 9.0;
+const WALL_BOUNCE = 0.8;   // 0 = no bounce, 1 = full bounce
+const HEAD_R = 0.18, BELLY_R = 0.3, BELLY_DROP = 0.65;
+
+// ---------- Renderer / scene ----------
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(window.devicePixelRatio);
+renderer.setSize(innerWidth, innerHeight);
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local-floor');
+document.body.appendChild(renderer.domElement);
+document.body.appendChild(VRButton.createButton(renderer));
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b0f1a);
+scene.fog = new THREE.Fog(0x0b0f1a, 18, 40);
+const camera = new THREE.PerspectiveCamera(75, innerWidth/innerHeight, 0.02, 100);
+camera.position.set(0,1.6,0);
+const rig = new THREE.Group();
+rig.position.set(0,0,4);
+rig.add(camera);
+scene.add(rig);
+
+scene.add(new THREE.HemisphereLight(0xcfe4ff, 0x303040, 1.6));
+const sun = new THREE.DirectionalLight(0xffffff, 1.8);
+sun.position.set(3,8,4);
+scene.add(sun);
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+// ---------- Arena ----------
+const solids = [];
+function gridTexture(color, rx, ry){
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = color; g.fillRect(0,0,128,128);
+  g.strokeStyle = '#ffffff55'; g.lineWidth = 6; g.strokeRect(0,0,128,128);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(Math.max(1,Math.round(rx)), Math.max(1,Math.round(ry)));
+  return t;
+}
+function block(x,y,z, w,h,d, color, bounce=WALL_BOUNCE, pad=false){
+  const mat = new THREE.MeshStandardMaterial({map:gridTexture(color, Math.max(w,d), h>1?h:d), roughness:0.85});
+  if (pad){ mat.emissive.set(color); mat.emissiveIntensity = 0.45; }
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w,h,d), mat);
+  m.position.set(x,y,z); scene.add(m);
+  solids.push({box:new THREE.Box3(V(x-w/2,y-h/2,z-d/2), V(x+w/2,y+h/2,z+d/2)), bounce, pad});
+}
+block(0,-0.5,0, 18,1,18, '#2b3247', 0.3);          // floor
+block(0,7.5,0, 18,1,18, '#1a1f30');                // ceiling
+block(-9.5,3.5,0, 1,7,18, '#27507a');
+block( 9.5,3.5,0, 1,7,18, '#27507a');
+block(0,3.5,-9.5, 18,7,1, '#5a2f6e');
+block(0,3.5, 9.5, 18,7,1, '#5a2f6e');
+block(-4,0.6,-2, 2,1.2,2, '#8a5a2b');
+block( 4,1.0,-3, 2,2,2, '#8a5a2b');
+block( 0,1.4,-6, 4,0.5,2, '#2f7d5b');
+block(-6,2.0, 3, 1,4,1, '#7a7f8c');
+block( 6,2.0, 2, 1,4,1, '#7a7f8c');
+block(-6,0.1,-6, 2,0.2,2, '#ff3d9a', 1, true);     // bounce pads
+block( 6,0.1, 6, 2,0.2,2, '#ff3d9a', 1, true);
+
+// Push a sphere out of one box. Returns the surface normal, or null.
+const _c = V();
+function pushOut(p, r, box){
+  box.clampPoint(p, _c);
+  const d = p.clone().sub(_c);
+  const len = d.length();
+  if (len >= r) return null;
+  if (len > 1e-6){
+    d.divideScalar(len);
+    p.copy(_c).addScaledVector(d, r);
+    return d;
+  }
+  let best = Infinity, axis = 'y', sign = 1;       // centre is inside the box
+  for (const a of ['x','y','z']){
+    const lo = p[a]-box.min[a], hi = box.max[a]-p[a];
+    if (lo < best){best=lo; axis=a; sign=-1;}
+    if (hi < best){best=hi; axis=a; sign=1;}
+  }
+  p[axis] = (sign>0 ? box.max[axis] : box.min[axis]) + sign*r;
+  const n = V(); n[axis] = sign; return n;
+}
+
+// ---------- Sound ----------
+let actx, noise;
+function initAudio(){
+  if (actx) return;
+  actx = new AudioContext();
+  noise = actx.createBuffer(1, actx.sampleRate*0.4, actx.sampleRate);
+  const d = noise.getChannelData(0);
+  for (let i=0;i<d.length;i++) d[i] = (Math.random()*2-1)*Math.pow(1-i/d.length,3);
+}
+function burst(freq, vol){
+  if (!actx) return;
+  const s = actx.createBufferSource(); s.buffer = noise;
+  const f = actx.createBiquadFilter(); f.type='lowpass'; f.frequency.value=freq;
+  const g = actx.createGain(); g.gain.value = vol;
+  s.connect(f).connect(g).connect(actx.destination); s.start();
+}
+function tone(freq, dur, vol, type='square'){
+  if (!actx) return;
+  const o = actx.createOscillator(), g = actx.createGain(), t = actx.currentTime;
+  o.type = type; o.frequency.setValueAtTime(freq,t);
+  o.frequency.exponentialRampToValueAtTime(freq*0.4, t+dur);
+  g.gain.setValueAtTime(vol,t); g.gain.exponentialRampToValueAtTime(0.001, t+dur);
+  o.connect(g).connect(actx.destination); o.start(); o.stop(t+dur);
+}
+renderer.xr.addEventListener('sessionstart', () => { initAudio(); actx.resume(); document.getElementById('info').hidden = true; });
+renderer.xr.addEventListener('sessionend', () => { document.getElementById('info').hidden = false; });
+
+// ---------- Pistol ----------
+const steel  = new THREE.MeshStandardMaterial({color:0x6d747d, metalness:0.75, roughness:0.32});
+const dark   = new THREE.MeshStandardMaterial({color:0x2c3036, metalness:0.6, roughness:0.45});
+const poly   = new THREE.MeshStandardMaterial({color:0x17191c, roughness:0.8});
+const black  = new THREE.MeshStandardMaterial({color:0x050505, roughness:0.9});
+const brass  = new THREE.MeshStandardMaterial({color:0xd6a740, metalness:0.8, roughness:0.3});
+const glowG  = new THREE.MeshBasicMaterial({color:0x55ff88});
+
+function part(parent, geo, mat, x,y,z, rx=0,ry=0,rz=0){
+  const m = new THREE.Mesh(geo, mat);
+  m.position.set(x,y,z); m.rotation.set(rx,ry,rz); parent.add(m); return m;
+}
+const box = (w,h,d,r=0.002) => new RoundedBoxGeometry(w,h,d,2,Math.min(r,w/3,h/3,d/3));
+const cyl = (r,l,s=20) => new THREE.CylinderGeometry(r,r,l,s);
+
+const gun = new THREE.Group(); scene.add(gun);
+const model = new THREE.Group(); gun.add(model);          // recoils
+const slide = new THREE.Group(); model.add(slide);        // moves back
+
+// slide, sights, serrations, ejection port
+part(slide, box(0.034,0.034,0.200,0.006), steel, 0,0.060,-0.045);
+part(slide, box(0.022,0.006,0.190), dark, 0,0.079,-0.045);
+for (const side of [-1,1]){
+  for (let i=0;i<7;i++) part(slide, box(0.002,0.026,0.004,0.0005), black, side*0.0172,0.060,0.047-i*0.008, 0.18);
+  for (let i=0;i<4;i++) part(slide, box(0.002,0.022,0.004,0.0005), black, side*0.0172,0.060,-0.110-i*0.008, 0.18);
+}
+part(slide, box(0.003,0.018,0.042,0.001), black, 0.0165,0.066,-0.035);
+part(slide, box(0.001,0.006,0.026,0.0004), brass, 0.0182,0.066,-0.035);
+part(slide, box(0.006,0.010,0.008), dark, 0,0.085,-0.137);
+part(slide, new THREE.SphereGeometry(0.0018,8,8), glowG, 0,0.087,-0.1325);
+for (const side of [-1,1]){
+  part(slide, box(0.008,0.011,0.010), dark, side*0.009,0.085,0.045);
+  part(slide, new THREE.SphereGeometry(0.0018,8,8), glowG, side*0.009,0.087,0.0505);
+}
+// barrel, bore, guide rod
+part(model, cyl(0.010,0.205), dark, 0,0.060,-0.049, Math.PI/2);
+part(model, new THREE.TorusGeometry(0.0085,0.0022,8,24), steel, 0,0.060,-0.1525);
+part(model, new THREE.CircleGeometry(0.0062,20), black, 0,0.060,-0.1522, 0,Math.PI);
+part(model, cyl(0.005,0.008), steel, 0,0.040,-0.142, Math.PI/2);
+// frame and accessory rail
+part(model, box(0.031,0.022,0.185,0.004), poly, 0,0.033,-0.040);
+for (let i=0;i<4;i++) part(model, box(0.033,0.005,0.007,0.001), dark, 0,0.022,-0.085-i*0.013);
+// grip with texture dots
+const grip = new THREE.Group(); grip.position.set(0,-0.022,0.028); grip.rotation.x = -0.24; model.add(grip);
+part(grip, box(0.032,0.108,0.050,0.010), poly, 0,0,0);
+for (const side of [-1,1]){
+  for (let r=0;r<8;r++) for (let c=0;c<4;c++)
+    part(grip, new THREE.SphereGeometry(0.0021,6,4), dark, side*0.0158, 0.030-r*0.010, -0.014+c*0.0095);
+  part(grip, cyl(0.0045,0.003,12), steel, side*0.0165,0.040,0.012, 0,0,Math.PI/2);
+}
+for (let i=0;i<8;i++) part(grip, box(0.022,0.004,0.003,0.001), dark, 0,0.030-i*0.010,-0.0255);
+const mag = new THREE.Group(); grip.add(mag);
+part(mag, box(0.028,0.095,0.040,0.004), dark, 0,-0.010,0);
+part(mag, box(0.036,0.012,0.056,0.004), steel, 0,-0.060,0);
+// trigger, guard, hammer, controls
+part(model, box(0.012,0.005,0.062), poly, 0,-0.014,-0.031);
+part(model, box(0.012,0.042,0.006), poly, 0,0.006,-0.062);
+const trigger = new THREE.Group(); trigger.position.set(0,0.023,-0.028); model.add(trigger);
+part(trigger, box(0.007,0.018,0.007), steel, 0,-0.009,0, -0.15);
+part(trigger, box(0.007,0.015,0.007), steel, 0,-0.022,-0.002, 0.35);
+const hammer = part(model, box(0.009,0.022,0.009,0.003), steel, 0,0.056,0.063, 0.5);
+part(model, box(0.012,0.008,0.030,0.003), poly, 0,0.036,0.063, 0.25);
+for (const side of [-1,1]){
+  part(model, cyl(0.004,0.004,12), steel, side*0.0165,0.034,0.020, 0,0,Math.PI/2);
+  part(model, box(0.004,0.006,0.028), steel, side*0.017,0.040,-0.012);
+}
+// ammo counter on the back of the slide
+const ammoCanvas = document.createElement('canvas'); ammoCanvas.width = 128; ammoCanvas.height = 96;
+const ammoTex = new THREE.CanvasTexture(ammoCanvas); ammoTex.colorSpace = THREE.SRGBColorSpace;
+part(slide, new THREE.PlaneGeometry(0.024,0.018), new THREE.MeshBasicMaterial({map:ammoTex}), 0,0.062,0.0555);
+
+const muzzle = new THREE.Object3D(); muzzle.position.set(0,0.060,-0.160); model.add(muzzle);
+const flash = new THREE.Group(); muzzle.add(flash); flash.visible = false;
+const flashMat = new THREE.MeshBasicMaterial({color:0xffc24d, transparent:true, opacity:0.9, blending:THREE.AdditiveBlending, depthWrite:false});
+part(flash, new THREE.ConeGeometry(0.022,0.09,7), flashMat, 0,0,-0.045, -Math.PI/2);
+part(flash, new THREE.SphereGeometry(0.022,8,8), flashMat, 0,0,0);
+const flashLight = new THREE.PointLight(0xffaa44, 0, 4); muzzle.add(flashLight);
+
+const MAG_SIZE = 15;
+let ammo = MAG_SIZE, reloading = 0, recoil = 0, slideKick = 0, flashTime = 0, cooldown = 0;
+function drawAmmo(){
+  const g = ammoCanvas.getContext('2d');
+  g.fillStyle = '#031008'; g.fillRect(0,0,128,96);
+  g.fillStyle = ammo > 4 ? '#55ff88' : '#ff5555';
+  g.font = 'bold 68px monospace'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(reloading>0 ? '--' : String(ammo), 64, 50);
+  ammoTex.needsUpdate = true;
+}
+drawAmmo();
+
+// ---------- Hands ----------
+const skin = new THREE.MeshStandardMaterial({color:0x2f8cff, roughness:0.6});
+function makeHandMesh(side){
+  const g = new THREE.Group();
+  part(g, box(0.075,0.032,0.085,0.014), skin, 0,0,0.01);
+  g.fingers = [];
+  for (let i=0;i<4;i++){
+    const f = new THREE.Group(); f.position.set(-0.027+i*0.018, 0, -0.03); g.add(f);
+    part(f, new THREE.CapsuleGeometry(0.008,0.04,4,8), skin, 0,0,-0.025, Math.PI/2);
+    g.fingers.push(f);
+  }
+  part(g, new THREE.CapsuleGeometry(0.010,0.035,4,8), skin, -side*0.045,0,0, Math.PI/2, -side*0.6);
+  scene.add(g); return g;
+}
+
+const hands = [0,1].map(i => {
+  const h = {
+    ctrl: renderer.xr.getController(i), grip: renderer.xr.getControllerGrip(i),
+    source:null, side: i===0 ? -1 : 1,
+    pos:V(), anchor:V(), normal:V(0,1,0), planted:false, fresh:true, holding:false,
+    prev:{}, mesh:null
+  };
+  rig.add(h.ctrl, h.grip);
+  h.mesh = makeHandMesh(h.side);
+  h.ctrl.addEventListener('connected', e => {
+    h.source = e.data; h.fresh = true;
+    const side = e.data.handedness === 'left' ? -1 : 1;
+    if (side !== h.side){ h.side = side; scene.remove(h.mesh); h.mesh = makeHandMesh(side); }
+  });
+  h.ctrl.addEventListener('disconnected', () => { h.source = null; h.planted = false; h.holding = false; });
+  return h;
+});
+
+function pulse(h, strength, ms){
+  const a = h.source?.gamepad?.hapticActuators?.[0];
+  if (a?.pulse) a.pulse(strength, ms)?.catch?.(()=>{});
+}
+
+// ---------- Effects, bullets, targets ----------
+const effects = [];      // short-lived moving things
+function spawn(mesh, life, vel, gravity=0){
+  scene.add(mesh); effects.push({mesh, life, vel, gravity});
+}
+const sparkGeo = new THREE.SphereGeometry(0.012,6,4);
+const sparkMat = new THREE.MeshBasicMaterial({color:0xffd27a});
+function sparks(p, n, count=8, mat=sparkMat){
+  for (let i=0;i<count;i++){
+    const m = new THREE.Mesh(sparkGeo, mat); m.position.copy(p);
+    const v = V(Math.random()-0.5, Math.random()-0.5, Math.random()-0.5).multiplyScalar(3).addScaledVector(n,1.5);
+    spawn(m, 0.35, v, 8);
+  }
+}
+const holes = [], holeGeo = new THREE.CircleGeometry(0.025,10);
+const holeMat = new THREE.MeshBasicMaterial({color:0x000000, polygonOffset:true, polygonOffsetFactor:-2});
+function hole(p, n){
+  const m = new THREE.Mesh(holeGeo, holeMat);
+  m.position.copy(p).addScaledVector(n,0.003);
+  m.lookAt(p.clone().add(n)); scene.add(m); holes.push(m);
+  if (holes.length > 60) scene.remove(holes.shift());
+}
+
+const targets = [];
+let score = 0, best = 0;
+const redM = new THREE.MeshStandardMaterial({color:0xe53935, emissive:0x400808});
+const whiteM = new THREE.MeshStandardMaterial({color:0xffffff, emissive:0x333333});
+function placeTarget(t){
+  t.base.set((Math.random()-0.5)*14, 1+Math.random()*4, -8+Math.random()*9);
+  if (solids.some(s => s.box.distanceToPoint(t.base) < 0.6)) return placeTarget(t);
+  t.mesh.position.copy(t.base);
+}
+for (let i=0;i<6;i++){
+  const g = new THREE.Group();
+  part(g, new THREE.SphereGeometry(0.28,24,16), redM, 0,0,0);
+  for (const r of [[0,0],[Math.PI/2,0]]) part(g, new THREE.TorusGeometry(0.283,0.022,8,32), whiteM, 0,0,0, r[0],r[1]);
+  scene.add(g);
+  const t = {mesh:g, base:V(), phase:Math.random()*6, respawn:0};
+  targets.push(t); placeTarget(t);
+}
+
+const bullets = [];
+const bulletGeo = new THREE.CylinderGeometry(0.006,0.006,0.3,6).rotateX(Math.PI/2);
+const bulletMat = new THREE.MeshBasicMaterial({color:0xffe08a});
+const BULLET_SPEED = 40;
+
+function updateBullets(dt){
+  for (let i=bullets.length-1;i>=0;i--){
+    const b = bullets[i];
+    let left = BULLET_SPEED*dt, dead = false;
+    for (let step=0; step<4 && left>0 && !dead; step++){
+      const ray = new THREE.Ray(b.pos, b.dir);
+      let dist = left, hit = null, target = null;
+      const q = V();
+      for (const s of solids){
+        if (ray.intersectBox(s.box, q)){
+          const d = q.distanceTo(b.pos);
+          if (d < dist){ dist = d; hit = {s, p:q.clone()}; }
+        }
+      }
+      for (const t of targets){
+        if (t.respawn>0) continue;
+        if (ray.intersectSphere(new THREE.Sphere(t.mesh.position, 0.3), q)){
+          const d = q.distanceTo(b.pos);
+          if (d < dist){ dist = d; target = t; }
+        }
+      }
+      if (target){
+        const p = target.mesh.position.clone();
+        sparks(p, V(0,0,0), 24, redM);
+        target.mesh.visible = false; target.respawn = 1.5;
+        score += b.bounces ? 3 : 1; best = Math.max(best, score);
+        tone(900, 0.25, 0.25, 'triangle'); drawBoard(); dead = true;
+      } else if (hit){
+        const n = V();                                   // face normal
+        let gap = Infinity;
+        for (const a of ['x','y','z']){
+          const lo = Math.abs(hit.p[a]-hit.s.box.min[a]), hi = Math.abs(hit.p[a]-hit.s.box.max[a]);
+          if (lo<gap){gap=lo; n.set(0,0,0); n[a]=-1;}
+          if (hi<gap){gap=hi; n.set(0,0,0); n[a]=1;}
+        }
+        sparks(hit.p, n, 6); hole(hit.p, n);
+        b.bounces++;
+        b.dir.reflect(n);
+        b.pos.copy(hit.p).addScaledVector(n, 0.005);
+        left -= dist;
+        if (b.bounces > 3) dead = true;
+        else tone(1800+Math.random()*600, 0.08, 0.05, 'sine');
+      } else {
+        b.pos.addScaledVector(b.dir, left); left = 0;
+      }
+    }
+    b.life -= dt;
+    b.mesh.position.copy(b.pos);
+    b.mesh.lookAt(b.pos.clone().add(b.dir));
+    if (dead || b.life<=0){ scene.remove(b.mesh); bullets.splice(i,1); }
+  }
+}
+
+const casingGeo = new THREE.CylinderGeometry(0.0055,0.0055,0.022,10);
+function shoot(h){
+  if (cooldown>0 || reloading>0) return;
+  cooldown = 0.13;
+  if (ammo<=0){ tone(220,0.05,0.15); pulse(h,0.2,20); return; }
+  ammo--; drawAmmo();
+  gun.updateMatrixWorld(true);
+  const pos = muzzle.getWorldPosition(V());
+  const q = gun.getWorldQuaternion(new THREE.Quaternion());
+  const dir = V(0,0,-1).applyQuaternion(q);
+  const mesh = new THREE.Mesh(bulletGeo, bulletMat); scene.add(mesh);
+  // start at the back of the gun so you can't shoot through walls
+  bullets.push({pos:pos.clone().addScaledVector(dir,-0.2), dir:dir.clone(), mesh, life:2.5, bounces:0});
+  const shell = new THREE.Mesh(casingGeo, brass);
+  shell.position.copy(model.localToWorld(V(0.025,0.068,-0.035)));
+  spawn(shell, 1.5, V(1.4,1.6,0.3).applyQuaternion(q), 9);
+  recoil = 1; slideKick = 1; flashTime = 0.05;
+  flash.rotation.z = Math.random()*6;
+  burst(2600, 0.7); tone(150, 0.14, 0.45, 'sawtooth');
+  pulse(h, 1.0, 60);
+}
+
+function reload(h){
+  if (reloading>0 || ammo===MAG_SIZE) return;
+  reloading = 1.0; drawAmmo(); tone(500,0.08,0.15); if (h) pulse(h,0.4,40);
+}
+
+// ---------- Scoreboard ----------
+const boardCanvas = document.createElement('canvas'); boardCanvas.width = 1024; boardCanvas.height = 512;
+const boardTex = new THREE.CanvasTexture(boardCanvas); boardTex.colorSpace = THREE.SRGBColorSpace;
+part(scene, new THREE.PlaneGeometry(5,2.5), new THREE.MeshBasicMaterial({map:boardTex}), 0,3.6,-8.98);
+function drawBoard(){
+  const g = boardCanvas.getContext('2d');
+  g.fillStyle = '#10131f'; g.fillRect(0,0,1024,512);
+  g.textAlign = 'center'; g.fillStyle = '#ffd54a'; g.font = 'bold 110px sans-serif';
+  g.fillText('SCORE ' + score, 512, 130);
+  g.fillStyle = '#fff'; g.font = '44px sans-serif';
+  ['Push off floors and walls with your hands',
+   'Hold GRIP at your hip to hold the pistol',
+   'TRIGGER shoots  |  A/X or point down reloads',
+   'Right stick turns  |  B/Y resets',
+   'Ricochet hits are worth 3 points'].forEach((s,i)=>g.fillText(s,512,220+i*62));
+  boardTex.needsUpdate = true;
+}
+drawBoard();
+
+// ---------- Movement ----------
+const vel = V();
+let history = [], wasPlanted = false, turnReady = true;
+
+const headLocal = () => camera.position;
+const headWorld = () => rig.localToWorld(headLocal().clone());
+const handTarget = h => rig.localToWorld(h.grip.position.clone());
+
+// Sweep the hand from its old spot to the controller so it can't pass through things
+function moveHand(h, target){
+  const from = h.pos.clone();
+  const steps = Math.max(1, Math.ceil(from.distanceTo(target)/0.03));
+  for (let i=1;i<=steps;i++){
+    const p = from.clone().lerp(target, i/steps);
+    for (const s of solids){
+      const n = pushOut(p, HAND_R, s.box);
+      if (n) return {p, n, s};
+    }
+  }
+  return null;
+}
+
+function moveWithHands(dt){
+  const total = V(); let count = 0;
+  for (const h of hands){
+    if (!h.source) continue;
+    const target = handTarget(h);
+    if (h.fresh){ h.pos.copy(target); h.planted = false; h.fresh = false; }
+    if (h.planted){
+      const d = target.clone().sub(h.anchor);
+      if (d.dot(h.normal) > 0.003 || d.length() > 0.6){ h.planted = false; h.pos.copy(h.anchor); }
+      else if (Math.abs(h.normal.y) < 0.5) h.anchor.y -= 0.25*dt;   // slow wall slide
+    }
+    if (!h.planted){
+      const c = moveHand(h, target);
+      if (c){
+        h.planted = true; h.anchor.copy(c.p); h.normal.copy(c.n);
+        pulse(h, 0.35, 25); burst(500, 0.12);
+        if (c.s.pad){ vel.y = 7.5; h.planted = false; h.pos.copy(c.p); history = []; wasPlanted = false; tone(200,0.3,0.3,'sine'); continue; }
+      }
+    }
+    if (h.planted){ total.add(h.anchor).sub(target); count++; h.pos.copy(h.anchor); }
+    else h.pos.copy(target);
+  }
+  if (count){
+    total.divideScalar(count);
+    rig.position.add(total);
+    history.push({d:total.clone(), dt});
+    if (history.length > 6) history.shift();
+    vel.set(0,0,0); wasPlanted = true;
+  } else if (wasPlanted){
+    const sum = V(); let time = 0;
+    for (const e of history){ sum.add(e.d); time += e.dt; }
+    if (time > 0){
+      sum.divideScalar(time);
+      if (sum.length() > 0.5) vel.copy(sum.multiplyScalar(PUSH_BOOST)).clampLength(0, MAX_SPEED);
+    }
+    history = []; wasPlanted = false;
+  }
+  return count;
+}
+
+function moveBody(dt, planted){
+  if (!planted){
+    vel.y -= GRAVITY*dt;
+    vel.multiplyScalar(1 - 0.15*dt);
+    rig.position.addScaledVector(vel, dt);
+  }
+  rig.updateMatrixWorld(true);
+  const head = headWorld();
+  const parts = [[0, HEAD_R], [BELLY_DROP, BELLY_R]];
+  for (const [drop, r] of parts){
+    for (const s of solids){
+      const p = head.clone(); p.y -= drop;
+      const before = p.clone();
+      const n = pushOut(p, r, s.box);
+      if (!n) continue;
+      const fix = p.sub(before);
+      rig.position.add(fix); head.add(fix);
+      const into = vel.dot(n);
+      if (s.pad && n.y > 0.5){ vel.y = 7.5; tone(200,0.3,0.3,'sine'); }
+      else if (into < 0){
+        const fast = into < -2;
+        const e = !fast ? 0 : (n.y > 0.5 ? 0.25 : s.bounce);
+        vel.addScaledVector(n, -(1+e)*into);
+        if (fast){ burst(300, 0.25); hands.forEach(h => pulse(h, 0.3, 30)); }
+      }
+      if (n.y > 0.5){                                   // ground friction
+        const f = Math.max(0, 1 - 6*dt); vel.x *= f; vel.z *= f;
+      }
+    }
+  }
+  rig.updateMatrixWorld(true);
+}
+
+function turn(angle){
+  const before = headWorld();
+  rig.rotation.y += angle; rig.updateMatrixWorld(true);
+  rig.position.add(before.sub(headWorld()));
+  rig.updateMatrixWorld(true);
+  vel.applyAxisAngle(V(0,1,0), angle);
+  history = []; wasPlanted = false;
+  hands.forEach(h => h.fresh = true);
+}
+
+function reset(){
+  rig.position.set(0,0,4); rig.rotation.set(0,0,0); vel.set(0,0,0);
+  history = []; wasPlanted = false; hands.forEach(h => h.fresh = true);
+  score = 0; ammo = MAG_SIZE; reloading = 0; drawAmmo(); drawBoard();
+}
+
+// ---------- Input ----------
+let holsterSide = 1;
+function holsterPose(){
+  const e = new THREE.Euler().setFromQuaternion(camera.getWorldQuaternion(new THREE.Quaternion()), 'YXZ');
+  const q = new THREE.Quaternion().setFromAxisAngle(V(0,1,0), e.y);
+  const p = V(0.24*holsterSide, -0.5, -0.18).applyQuaternion(q).add(headWorld());
+  return {p, q: q.multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI/2,0,0)))};
+}
+
+function input(){
+  for (const h of hands){
+    const pad = h.source?.gamepad; if (!pad) continue;
+    const down = i => (pad.buttons[i]?.value ?? 0) > 0.55;
+    const gripDown = down(1), trig = down(0), a = down(4), b = down(5);
+
+    if (gripDown && !h.prev.grip && !hands.some(o => o.holding)){
+      if (h.pos.distanceTo(gun.position) < 0.3){ h.holding = true; holsterSide = h.side; pulse(h,0.6,50); tone(320,0.06,0.2); }
+    }
+    if (!gripDown && h.holding){ h.holding = false; pulse(h,0.2,20); }
+
+    if (h.holding){
+      if (trig && !h.prev.trig) shoot(h);
+      trigger.rotation.x = -(pad.buttons[0]?.value ?? 0)*0.35;
+      const fwd = V(0,0,-1).applyQuaternion(h.ctrl.getWorldQuaternion(new THREE.Quaternion()));
+      if ((a && !h.prev.a) || fwd.y < -0.9) reload(h);
+    }
+    if (b && !h.prev.b) reset();
+
+    if (h.source.handedness === 'right'){
+      const x = pad.axes[2] ?? 0;
+      if (Math.abs(x) > 0.7 && turnReady){ turn(-Math.sign(x)*Math.PI/6); turnReady = false; }
+      if (Math.abs(x) < 0.3) turnReady = true;
+    }
+    h.prev = {grip:gripDown, trig, a, b};
+  }
+}
+
+function updateVisuals(dt){
+  for (const h of hands){
+    h.mesh.visible = !!h.source;
+    if (!h.source) continue;
+    h.mesh.position.copy(h.pos);
+    h.ctrl.getWorldQuaternion(h.mesh.quaternion);
+    const pad = h.source.gamepad;
+    const curl = h.holding ? 1 : (pad?.buttons[1]?.value ?? 0);
+    h.mesh.fingers.forEach(f => f.rotation.x = -curl*1.7);
+  }
+  const holder = hands.find(h => h.holding);
+  if (holder){
+    holder.ctrl.getWorldQuaternion(gun.quaternion);
+    gun.position.copy(holder.pos).add(V(0,0.022,-0.028).applyQuaternion(gun.quaternion));
+    holder.mesh.visible = false;
+  } else {
+    const t = holsterPose();
+    const k = 1 - Math.exp(-14*dt);
+    gun.position.lerp(t.p, k); gun.quaternion.slerp(t.q, k);
+    if (gun.position.distanceTo(t.p) > 1) gun.position.copy(t.p);
+  }
+
+  cooldown -= dt;
+  recoil = Math.max(0, recoil - dt*8);
+  slideKick = Math.max(0, slideKick - dt*14);
+  flashTime -= dt;
+  flash.visible = flashTime > 0; flashLight.intensity = flash.visible ? 3 : 0;
+  model.position.set(0, recoil*0.006, recoil*0.035);
+  model.rotation.x = recoil*0.28;
+  slide.position.z = ammo===0 && reloading<=0 ? 0.035 : slideKick*0.040;
+  hammer.rotation.x = slideKick > 0 ? 1.1 : 0.5;
+
+  if (reloading > 0){
+    reloading -= dt;
+    mag.position.y = -Math.sin(Math.min(1, Math.max(0, 1-reloading))*Math.PI)*0.13;
+    if (reloading <= 0){ ammo = MAG_SIZE; mag.position.y = 0; drawAmmo(); tone(700,0.07,0.2); }
+  }
+
+  for (let i=effects.length-1;i>=0;i--){
+    const e = effects[i];
+    e.life -= dt; e.vel.y -= e.gravity*dt;
+    e.mesh.position.addScaledVector(e.vel, dt);
+    e.mesh.rotation.x += dt*12;
+    if (e.mesh.position.y < 0.01){ e.mesh.position.y = 0.01; e.vel.y *= -0.4; e.vel.x *= 0.7; e.vel.z *= 0.7; }
+    if (e.life <= 0){ scene.remove(e.mesh); effects.splice(i,1); }
+  }
+}
+
+// ---------- Main loop ----------
+const clock = new THREE.Clock();
+let time = 0;
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.033);
+  time += dt;
+  if (renderer.xr.isPresenting){
+    renderer.xr.updateCamera(camera);
+    rig.updateMatrixWorld(true);
+    input();
+    const planted = moveWithHands(dt);
+    for (let i=0;i<3;i++) moveBody(dt/3, planted);
+    if (rig.position.y < -8 || rig.position.y > 12) reset();
+  } else rig.updateMatrixWorld(true);
+
+  for (const t of targets){
+    if (t.respawn > 0){
+      t.respawn -= dt;
+      if (t.respawn <= 0){ placeTarget(t); t.mesh.visible = true; }
+    } else {
+      t.mesh.position.y = t.base.y + Math.sin(time*2 + t.phase)*0.2;
+      t.mesh.rotation.y += dt;
+    }
+  }
+  updateVisuals(dt);
+  updateBullets(dt);
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>
