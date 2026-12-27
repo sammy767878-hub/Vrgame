@@ -1379,6 +1379,25 @@ function updateAvatar(dt){
   updateFriends(dt); sendPose(dt);
 }
 
+// ---------- Shop (empty for now) ----------
+{
+  const x = -7, z = LZ-3;
+  block(x,0.45,z+0.8, 3.2,0.9,0.5, '#8a5a2b');                       // counter
+  block(x,1.3,z-0.8, 3.4,2.6,0.2, '#6d4526');                        // back wall
+  for (const s of [-1,1]) block(x+s*1.7,1.3,z+0.8, 0.15,2.6,0.15, '#6d4526');
+  for (const y of [0.9,1.5]) block(x,y,z-0.55, 3.0,0.07,0.3, '#c9a46a');   // empty shelves
+  const red = new THREE.MeshStandardMaterial({color:0xd9432f}), cream = new THREE.MeshStandardMaterial({color:0xfff1d0});
+  for (let i=0;i<8;i++) part(scene, box(0.45,0.08,2.0,0.02), i%2 ? cream : red, x-1.575+i*0.45, 2.66, z, 0.12,0,0);
+  function sign(w,h,text,size,y,sz,color){
+    const c = canvasPanel(w,h,Math.round(w*256),Math.round(h*256)), g = c.g, W0 = g.canvas.width, H0 = g.canvas.height;
+    g.fillStyle = color; g.fillRect(0,0,W0,H0); g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.font = 'bold ' + size + 'px sans-serif'; g.fillText(text, W0/2, H0/2); c.tex.needsUpdate = true;
+    c.mesh.position.set(x,y,sz); scene.add(c.mesh);
+  }
+  sign(2.2,0.6,'SHOP',110, 3.05, z+1.0, '#4b2a7b');
+  sign(1.8,0.35,'COMING SOON',50, 2.05, z-0.68, '#10131f');
+}
+
 // ---------- Apex match ----------
 const storm = new THREE.Mesh(new THREE.CylinderGeometry(1,1,8,64,1,true),
   new THREE.MeshBasicMaterial({color:0x9b30ff, transparent:true, opacity:0.28, side:THREE.DoubleSide, depthWrite:false}));
