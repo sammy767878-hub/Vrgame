@@ -24,6 +24,7 @@ Pick a gun and press <b>START</b>. Hold <b>GRIP</b> by your side to grab it. <b>
 <script type="module">
 import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
+import { Reflector } from 'three/addons/objects/Reflector.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
 const V = (x=0,y=0,z=0) => new THREE.Vector3(x,y,z);
@@ -763,27 +764,54 @@ function turn(angle){
 const camCanvas = document.createElement('canvas');
 const camRenderer = new THREE.WebGLRenderer({canvas:camCanvas, antialias:false, preserveDrawingBuffer:true});
 camRenderer.setPixelRatio(1); camRenderer.setSize(640,360,false);
-const lens = new THREE.PerspectiveCamera(70, 16/9, 0.05, 100);
+const lens = new THREE.PerspectiveCamera(80, 16/9, 0.08, 100);
+scene.add(lens);
 
 const cam = new THREE.Group(); cam.visible = false; scene.add(cam);
-part(cam, box(0.17,0.11,0.05,0.012), poly, 0,0,0);
-part(cam, cyl(0.035,0.04), dark, 0,0,-0.045, Z);
-part(cam, new THREE.TorusGeometry(0.030,0.006,8,24), steel, 0,0,-0.066);
-part(cam, new THREE.CircleGeometry(0.026,24), black, 0,0,-0.0655, 0,Math.PI);
-part(cam, box(0.035,0.015,0.03,0.004), steel, 0.05,0.062,0);
+const shell = new THREE.MeshStandardMaterial({color:0x2a7f62, roughness:0.5});
+part(cam, box(0.39,0.25,0.022,0.01), shell, 0,0,-0.013);
+for (const s of [-1,1]) part(cam, cyl(0.016,0.16,16), tan, s*0.205,-0.01,-0.013);
+part(cam, cyl(0.018,0.02), black, 0,0.138,-0.013, Z);
+const ui = canvasPanel(0.36,0.22,720,440); cam.add(ui.mesh);
 const camTex = new THREE.CanvasTexture(camCanvas); camTex.colorSpace = THREE.SRGBColorSpace;
-const screen = part(cam, new THREE.PlaneGeometry(0.15,0.084), new THREE.MeshBasicMaterial({map:camTex}), 0,0,0.027);
-lens.position.set(0,0,-0.075); cam.add(lens);
-const label = canvasPanel(0.17,0.032,340,64); label.mesh.position.set(0,-0.075,0.027); cam.add(label.mesh);
+const screen = part(cam, new THREE.PlaneGeometry(0.244,0.1375), new THREE.MeshBasicMaterial({map:camTex}), -0.051,-0.007,0.001);
 
-let recorder = null, recStart = 0, camTimer = 0, videoCount = 0, labelText = '';
-function drawLabel(text){
-  if (text === labelText) return;
-  labelText = text;
-  const g = label.g;
-  g.fillStyle = recorder ? '#c62828' : '#10131f'; g.fillRect(0,0,340,64);
-  g.fillStyle = '#fff'; g.textAlign = 'center'; g.font = 'bold 30px sans-serif';
-  g.fillText(text, 170, 43); label.tex.needsUpdate = true;
+const opt = {mode:'selfie', fov:80, smooth:50, dist:2.0, follow:true, flip:false, hd:false};
+let recorder = null, recStart = 0, camTimer = 0, videoCount = 0, photoCount = 0, uiText = '', camFresh = true;
+const followPos = V();
+const UI = [
+  ['selfie',14,14,156,70,'SELFIE'], ['first',180,14,156,70,'MY EYES'], ['third',346,14,156,70,'DRONE'],
+  ['fov-',516,42,60,54,'-'], ['fov+',646,42,60,54,'+'], ['smooth-',516,136,60,54,'-'], ['smooth+',646,136,60,54,'+'],
+  ['follow',516,202,190,68,'FOLLOW'], ['dist-',516,312,60,56,'-'], ['dist+',646,312,60,56,'+'],
+  ['flip',14,382,116,48,'FLIP'], ['photo',140,382,120,48,'PHOTO'], ['hd',270,382,100,48,'SD'], ['record',380,382,326,48,'RECORD']
+];
+function drawUI(){
+  const t = recorder ? Math.floor((performance.now()-recStart)/1000) : 0;
+  const rec = recorder ? 'STOP  ' + Math.floor(t/60) + ':' + String(t%60).padStart(2,'0') : 'RECORD';
+  const key = rec + JSON.stringify(opt);
+  if (key === uiText) return;
+  uiText = key;
+  const g = ui.g;
+  g.fillStyle = '#14231d'; g.fillRect(0,0,720,440);
+  g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = 'bold 26px sans-serif';
+  for (const [id,x,y,w,h,text] of UI){
+    const on = id === opt.mode || (id === 'follow' && opt.follow) || (id === 'flip' && opt.flip);
+    g.fillStyle = id === 'record' ? (recorder ? '#e53935' : '#d9661f') : on ? '#f4c430' : '#284237';
+    g.fillRect(x,y,w,h);
+    g.fillStyle = on && id !== 'record' ? '#14231d' : '#fff';
+    g.fillText(id === 'record' ? rec : id === 'hd' ? (opt.hd ? 'HD' : 'SD') : text, x+w/2, y+h/2);
+  }
+  g.fillStyle = '#fff'; g.font = 'bold 18px sans-serif';
+  g.fillText('ZOOM WIDTH',611,26); g.fillText('SMOOTHNESS',611,120); g.fillText('DRONE DISTANCE',611,294);
+  g.font = 'bold 26px sans-serif';
+  g.fillText(String(opt.fov),611,69); g.fillText(String(opt.smooth),611,163); g.fillText(opt.dist.toFixed(1),611,340);
+  ui.tex.needsUpdate = true;
+}
+function addLink(blob, name, text){
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name; a.textContent = text;
+  a.style.cssText = 'display:block;margin-top:8px;padding:10px;background:#1f9d46;color:#fff;border-radius:8px;text-align:center';
+  document.getElementById('videos').appendChild(a);
 }
 function startRecording(){
   try {
@@ -795,44 +823,140 @@ function startRecording(){
     r.onstop = () => {
       stream.getTracks().forEach(t => t.stop());
       if (!chunks.length) return;
-      const blob = new Blob(chunks, {type:r.mimeType});
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = 'vrclip' + (++videoCount) + (r.mimeType.includes('mp4') ? '.mp4' : '.webm');
-      a.textContent = 'SAVE VIDEO ' + videoCount;
-      a.style.cssText = 'display:block;margin-top:8px;padding:10px;background:#1f9d46;color:#fff;border-radius:8px;text-align:center';
-      document.getElementById('videos').appendChild(a);
+      videoCount++;
+      addLink(new Blob(chunks, {type:r.mimeType}), 'vrclip' + videoCount + (r.mimeType.includes('mp4') ? '.mp4' : '.webm'), 'SAVE VIDEO ' + videoCount);
     };
     r.start(1000);
     r.video = video; recorder = r; recStart = performance.now(); tone(1000,0.1,0.15,'sine');
-  } catch (err) { recorder = null; drawLabel('CANNOT RECORD HERE'); }
+  } catch (err) { recorder = null; tone(200,0.3,0.3); }
 }
 function stopRecording(){
   if (!recorder) return;
   if (recorder.state !== 'inactive') recorder.stop();
-  recorder = null; labelText = ''; tone(500,0.15,0.15,'sine');
+  recorder = null; tone(500,0.15,0.15,'sine');
+}
+function tabletHit(h){
+  if (!cam.visible || !h.source) return null;
+  cam.updateMatrixWorld(true);
+  caster.set(h.ctrl.getWorldPosition(V()), V(0,0,-1).applyQuaternion(h.ctrl.getWorldQuaternion(new THREE.Quaternion())));
+  return caster.intersectObject(ui.mesh)[0] || null;
+}
+function tabletPress(hit, h){
+  const px = hit.uv.x*720, py = (1-hit.uv.y)*440;
+  const b = UI.find(([,x,y,w,hh]) => px>=x && px<=x+w && py>=y && py<=y+hh);
+  if (!b) return;
+  const id = b[0], c = THREE.MathUtils.clamp;
+  pulse(h,0.4,30); tone(800,0.05,0.12);
+  if (id === 'selfie' || id === 'first' || id === 'third'){ opt.mode = id; camFresh = true; }
+  else if (id.startsWith('fov')) opt.fov = c(opt.fov + (id.endsWith('+')?10:-10), 40, 110);
+  else if (id.startsWith('smooth')) opt.smooth = c(opt.smooth + (id.endsWith('+')?10:-10), 0, 100);
+  else if (id.startsWith('dist')){ opt.dist = c(opt.dist + (id.endsWith('+')?0.5:-0.5), 0.5, 5); camFresh = true; }
+  else if (id === 'follow') opt.follow = !opt.follow;
+  else if (id === 'flip'){ opt.flip = !opt.flip; camFresh = true; }
+  else if (id === 'hd' && !recorder){ opt.hd = !opt.hd; camRenderer.setSize(opt.hd?1280:640, opt.hd?720:360, false); camTex.dispose(); }
+  else if (id === 'record') recorder ? stopRecording() : startRecording();
+  else if (id === 'photo') camCanvas.toBlob(blob => { if (blob){ photoCount++; addLink(blob, 'vrphoto' + photoCount + '.png', 'SAVE PHOTO ' + photoCount); } });
+}
+function droneSpot(head, yaw){
+  const want = head.clone().add(V(Math.sin(yaw)*opt.dist, 0.45, Math.cos(yaw)*opt.dist));
+  const dir = want.clone().sub(head), len = dir.length();
+  const ray = new THREE.Ray(head, dir.normalize()), q = V();
+  let d = len;
+  for (const s of solids) if (ray.intersectBox(s.box, q)) d = Math.min(d, Math.max(0.2, q.distanceTo(head)-0.2));
+  return head.clone().addScaledVector(dir, d);
 }
 function updateCamera(dt){
   const h = hands.find(x => x.source?.handedness === 'left');
   if (!cam.visible || !h) return;
-  cam.position.copy(h.pos);
   h.ctrl.getWorldQuaternion(cam.quaternion);
-  cam.position.add(V(0,0.06,-0.02).applyQuaternion(cam.quaternion));
-  h.mesh.visible = false;
-  if (recorder){
-    const t = Math.floor((performance.now()-recStart)/1000);
-    drawLabel('REC ' + Math.floor(t/60) + ':' + String(t%60).padStart(2,'0'));
-  } else if (labelText !== 'CANNOT RECORD HERE') drawLabel('TRIGGER TO RECORD');
+  cam.position.copy(h.pos).add(V(0.12,0.17,-0.04).applyQuaternion(cam.quaternion));
+  cam.updateMatrixWorld(true);
+  drawUI();
+
+  const head = headWorld(), headQ = camera.getWorldQuaternion(new THREE.Quaternion());
+  const yaw = new THREE.Euler().setFromQuaternion(headQ,'YXZ').y;
+  const pos = V(), rot = new THREE.Quaternion();
+  if (opt.mode === 'selfie'){
+    pos.copy(cam.localToWorld(V(0,0.14, opt.flip ? -0.05 : 0.01)));
+    rot.copy(cam.quaternion);
+    if (!opt.flip) rot.multiply(new THREE.Quaternion().setFromAxisAngle(V(0,1,0), Math.PI));
+  } else if (opt.mode === 'first'){
+    pos.copy(head); rot.copy(headQ);
+  } else {
+    if (opt.follow || camFresh) followPos.copy(droneSpot(head, yaw));
+    pos.copy(followPos);
+    rot.setFromRotationMatrix(new THREE.Matrix4().lookAt(pos, head, V(0,1,0)));
+  }
+  const k = camFresh ? 1 : 1 - Math.exp(-dt*(30 - opt.smooth*0.28));
+  lens.position.lerp(pos, k); lens.quaternion.slerp(rot, k); camFresh = false;
+  lens.fov = opt.fov; lens.updateProjectionMatrix();
+  if (opt.mode === 'first') lens.layers.disable(3); else lens.layers.enable(3);
 
   camTimer -= dt;
   if (camTimer > 0) return;
   camTimer = 1/24;
-  const hidden = [screen, label.mesh, hud.mesh, hurtBall, menu, panel, ...lasers].filter(o => o.visible);
+  const hidden = [cam, hud.mesh, hurtBall, menu, panel, ...lasers].filter(o => o.visible);
   hidden.forEach(o => o.visible = false);
   camRenderer.render(scene, lens);
   hidden.forEach(o => o.visible = true);
   camTex.needsUpdate = true;
   recorder?.video.requestFrame?.();
+}
+
+// ---------- Mirror ----------
+block(-2.28,1.05,4, 0.12,2.1,2.6, '#8a5a2b');
+const mirror = new Reflector(new THREE.PlaneGeometry(2.4,1.9), {textureWidth:768, textureHeight:608, color:0xbbbbbb});
+mirror.position.set(-2.21,1.05,4); mirror.rotation.y = Math.PI/2; scene.add(mirror);
+mirror.camera.layers.enable(3);
+
+// ---------- Monkey avatar: "Sprout" ----------
+const fur   = new THREE.MeshStandardMaterial({color:0x1f9c8a, roughness:0.95});
+const cream = new THREE.MeshStandardMaterial({color:0xffe9c2, roughness:0.8});
+const coral = new THREE.MeshStandardMaterial({color:0xff7a4d, roughness:0.8});
+const leaf  = new THREE.MeshStandardMaterial({color:0x8ed12f, roughness:0.7});
+const plum  = new THREE.MeshStandardMaterial({color:0x6b3fa0, roughness:0.7});
+skin.color.set(0x1f9c8a);
+const ball = (parent, mat, r, x,y,z, sx=1,sy=1,sz=1) => { const m = part(parent, new THREE.SphereGeometry(r,20,16), mat, x,y,z); m.scale.set(sx,sy,sz); return m; };
+
+const monkeyHead = new THREE.Group(); scene.add(monkeyHead);   // faces -Z, like your headset
+ball(monkeyHead, fur, 0.14, 0,0,0.02, 1.08,1,0.95);
+for (const s of [-1,1]){
+  ball(monkeyHead, cream, 0.062, s*0.045,0.015,-0.092, 1,1.1,0.6);      // heart shaped face
+  ball(monkeyHead, black, 0.022, s*0.048,0.028,-0.132, 1,1.35,0.6);
+  ball(monkeyHead, glowG, 0.006, s*0.043,0.042,-0.146);
+  ball(monkeyHead, fur,   0.07,  s*0.165,0.055,0.02, 1,1,0.4);          // big ears
+  ball(monkeyHead, coral, 0.047, s*0.165,0.055,-0.008, 1,1,0.3);
+  for (const [dx,dy] of [[0,0],[0.018,0.012],[0.02,-0.012]]) ball(monkeyHead, plum, 0.006, s*(0.072+dx),-0.028+dy,-0.122);
+}
+ball(monkeyHead, cream, 0.072, 0,-0.052,-0.085, 1.1,0.75,0.75);
+ball(monkeyHead, coral, 0.022, 0,-0.028,-0.140, 1.4,0.9,0.8);
+part(monkeyHead, new THREE.TorusGeometry(0.030,0.005,8,20,Math.PI), black, 0,-0.060,-0.137, 0,0,Math.PI);
+part(monkeyHead, cyl(0.007,0.07,8), leaf, 0,0.165,0.02);
+ball(monkeyHead, leaf, 0.045,  0.040,0.205,0.02, 1.2,0.25,0.7).rotation.z = 0.5;
+ball(monkeyHead, leaf, 0.033, -0.030,0.195,0.02, 1.2,0.25,0.7).rotation.z = -0.6;
+monkeyHead.traverse(o => o.layers.set(3));      // hidden from your own eyes, seen by mirror and camera
+
+const body = new THREE.Group(); scene.add(body);
+ball(body, fur, 0.13, 0,-0.27,0.07, 1,1.15,0.85);
+ball(body, cream, 0.085, 0,-0.28,-0.025, 1,1.15,0.35);
+part(body, new THREE.ConeGeometry(0.09,0.10,3), coral, 0,-0.19,-0.045, Math.PI,0,0);   // bandana
+for (const s of [-1,1]){ ball(body, fur, 0.065, s*0.09,-0.40,0.05); ball(body, cream, 0.04, s*0.10,-0.43,-0.01, 1,0.6,1.4); }
+const curl = new THREE.CatmullRomCurve3([V(0,-0.36,0.15),V(0,-0.40,0.32),V(0,-0.24,0.42),V(0,-0.12,0.34),V(0,-0.20,0.27),V(0,-0.24,0.32)]);
+part(body, new THREE.TubeGeometry(curl,40,0.022,8), fur, 0,0,0);
+ball(body, coral, 0.033, 0,-0.24,0.32);
+const arms = [0,1].map(() => part(scene, cyl(0.028,1,10), fur, 0,0,0));
+
+function updateAvatar(){
+  const head = headWorld(), q = camera.getWorldQuaternion(new THREE.Quaternion());
+  monkeyHead.position.copy(head); monkeyHead.quaternion.copy(q);
+  body.position.copy(head); body.rotation.y = new THREE.Euler().setFromQuaternion(q,'YXZ').y;
+  body.updateMatrixWorld(true);
+  hands.forEach((h,i) => {
+    const arm = arms[i]; arm.visible = !!h.source; if (!h.source) return;
+    const from = body.localToWorld(V(h.side*0.12,-0.21,0.07)), d = h.pos.clone().sub(from), len = d.length();
+    arm.position.copy(from).addScaledVector(d, 0.5); arm.scale.y = Math.max(0.01,len);
+    arm.quaternion.setFromUnitVectors(V(0,1,0), d.normalize());
+  });
 }
 
 // ---------- Item menu (Y button) ----------
@@ -866,6 +990,7 @@ function useItem(id, h){
   pulse(h,0.6,40); tone(700,0.08,0.15);
   if (id === 'CAMERA'){
     cam.visible = !cam.visible;
+    camFresh = true; uiText = '';
     if (cam.visible){ const l = hands.find(x => x.source?.handedness === 'left'); if (l) l.holding = false; }
     else stopRecording();
   }
@@ -906,13 +1031,16 @@ function input(){
       else if (b && !h.prev.b && h.source.handedness === 'left') togglePanel();
     } else {
       const holdingCam = cam.visible && h.source.handedness === 'left';
+      const tap = holdingCam ? null : tabletHit(h);
+      h.pointing = !!tap;
+      if (tap && trig && !h.prev.trig) tabletPress(tap, h);
       if (holdingCam && trig && !h.prev.trig){ recorder ? stopRecording() : startRecording(); pulse(h,0.5,60); }
       if (!holdingCam && gripDown && !h.prev.grip && !hands.some(o => o.holding)){
         if (h.pos.distanceTo(gun.position) < 0.35){ h.holding = true; holsterSide = h.side; pulse(h,0.6,50); tone(320,0.06,0.2); }
       }
       if (!gripDown && h.holding){ h.holding = false; pulse(h,0.2,20); }
       if (h.holding){
-        if (trig && (W.auto || !h.prev.trig)) shoot(h);
+        if (!tap && trig && (W.auto || !h.prev.trig)) shoot(h);
         W.trigger.rotation.x = -(pad.buttons[0]?.value ?? 0)*0.35;
         const fwd = V(0,0,-1).applyQuaternion(h.ctrl.getWorldQuaternion(new THREE.Quaternion()));
         if ((a && !h.prev.a) || fwd.y < -0.9) reload(h);
@@ -935,7 +1063,7 @@ function input(){
 function updateVisuals(dt){
   for (let i=0;i<hands.length;i++){
     const h = hands[i];
-    lasers[i].visible = (state === 'menu' || panel.visible) && !!h.source;
+    lasers[i].visible = (state === 'menu' || panel.visible || (cam.visible && h.pointing)) && !!h.source;
     h.mesh.visible = !!h.source;
     if (!h.source) continue;
     h.mesh.position.copy(h.pos);
@@ -1023,6 +1151,7 @@ renderer.setAnimationLoop(() => {
   } else rig.updateMatrixWorld(true);
 
   updateVisuals(dt);
+  updateAvatar();
   if (renderer.xr.isPresenting) updateCamera(dt);
   renderer.render(scene, camera);
 });
