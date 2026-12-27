@@ -16,7 +16,7 @@
 </script>
 </head>
 <body>
-<div id="info"><b>Bounce Blaster VR - VERSION 8</b><br>
+<div id="info"><b>Bounce Blaster VR - VERSION 9</b><br>
 Open this in your VR headset's browser and press <b>ENTER VR</b>.<br>
 Pick a gun and press <b>START</b>. Hold <b>GRIP</b> by your side to grab it. <b>TRIGGER</b> shoots. <b>A/X</b> or point down reloads. Right stick turns. <b>Y</b> opens the camera menu. <b>B</b> changes guns.
 <div id="videos"></div></div>
@@ -296,17 +296,53 @@ drawAmmo();
 
 // ---------- Hands ----------
 const skin = new THREE.MeshStandardMaterial({color:0x2f8cff, roughness:0.6});
+const pawPad = new THREE.MeshStandardMaterial({color:0xffe9c2, roughness:0.75});
 function makeHandMesh(side){
-  const g = new THREE.Group();
-  part(g, box(0.075,0.032,0.085,0.014), skin, 0,0,0.01);
-  g.fingers = [];
-  for (let i=0;i<4;i++){
-    const f = new THREE.Group(); f.position.set(-0.027+i*0.018, 0, -0.03); g.add(f);
-    part(f, new THREE.CapsuleGeometry(0.008,0.04,4,8), skin, 0,0,-0.025, Math.PI/2);
-    g.fingers.push(f);
+  const g = new THREE.Group();                        // follows the controller
+  const paw = new THREE.Group(); paw.rotation.z = -side*1.4; g.add(paw);   // thumb up, palm facing in
+  part(paw, new RoundedBoxGeometry(0.076,0.024,0.072,4,0.011), skin, 0,0.028,0.006);
+  part(paw, new RoundedBoxGeometry(0.060,0.008,0.055,3,0.0035), pawPad, 0,0.015,0.008);
+  part(paw, new THREE.CylinderGeometry(0.022,0.027,0.045,16), skin, 0,0.028,0.060, Math.PI/2);
+  // one finger = a chain of joints so it can wrap around things
+  function finger(parent, x,y,z, lengths, radius){
+    const joints = []; let at = parent;
+    lengths.forEach((len,i) => {
+      const j = new THREE.Group(); j.position.set(i ? 0 : x, i ? 0 : y, i ? 0 : z); at.add(j);
+      if (i) j.position.z = -lengths[i-1];
+      const r = radius*(1-i*0.1);
+      part(j, new THREE.SphereGeometry(r*1.08,12,8), skin, 0,0,0);
+      part(j, new THREE.CylinderGeometry(r*0.9,r,len,12), skin, 0,0,-len/2, -Math.PI/2);
+      if (i === lengths.length-1){
+        part(j, new THREE.SphereGeometry(r*0.9,12,8), skin, 0,0,-len);
+        part(j, new THREE.SphereGeometry(r*0.62,10,8), pawPad, 0,-r*0.5,-len);
+      }
+      joints.push(j); at = j;
+    });
+    return joints;
   }
-  part(g, new THREE.CapsuleGeometry(0.010,0.035,4,8), skin, -side*0.045,0,0, Math.PI/2, -side*0.6);
+  // index is the one nearest the thumb
+  g.fingers = [0,1,2,3].map(i => finger(paw, -side*(0.028-i*0.0187), 0.027, -0.030, i===3 ? [0.026,0.019,0.016] : [0.032,0.023,0.018], i===3 ? 0.0085 : 0.0095));
+  const base = new THREE.Group(); base.position.set(-side*0.036,0.022,0.024); paw.add(base);
+  g.thumbBase = base; g.thumb = finger(base, 0,0,0, [0.034,0.027], 0.012);
+  g.curl = {grip:0, trigger:0, thumb:0};
   scene.add(g); return g;
+}
+function poseHand(h, dt){
+  const pad = h.source.gamepad, m = h.mesh, c = m.curl;
+  const grip = h.holding || h.carry ? 1 : (pad?.buttons[1]?.value ?? 0);
+  const trig = pad?.buttons[0]?.value ?? 0;
+  const thumbDown = [3,4,5].some(i => pad?.buttons[i]?.touched);
+  const k = 1 - Math.exp(-25*dt);                      // smooth motion
+  c.grip += (grip - c.grip)*k;
+  c.trigger += ((h.holding ? 0.35 + trig*0.3 : trig) - c.trigger)*k;
+  c.thumb += (Math.max(grip, thumbDown ? 0.7 : 0) - c.thumb)*k;
+  m.fingers.forEach((joints,i) => {
+    const amount = i === 0 ? c.trigger : c.grip;
+    const max = [1.35,1.55,1.15];
+    joints.forEach((j,n) => j.rotation.x = -(0.12 + amount*max[n]));
+  });
+  m.thumbBase.rotation.set(-0.15 - c.thumb*0.55, h.side*(0.65 - c.thumb*0.55), 0);
+  m.thumb[1].rotation.x = -(0.1 + c.thumb*0.9);
 }
 
 const hands = [0,1].map(i => {
@@ -608,7 +644,7 @@ addButton('START',  0.50,0.12,  0,  -0.11);
 function drawMenu(){
   title.g.fillStyle = '#10131f'; title.g.fillRect(0,0,620,100);
   title.g.fillStyle = '#ffd54a'; title.g.textAlign = 'center'; title.g.font = 'bold 44px sans-serif';
-  title.g.fillText(menuTitle, 310, 65); title.g.font = 'bold 22px sans-serif'; title.g.fillText('v8', 590, 85); title.tex.needsUpdate = true;
+  title.g.fillText(menuTitle, 310, 65); title.g.font = 'bold 22px sans-serif'; title.g.fillText('v9', 590, 85); title.tex.needsUpdate = true;
   for (const b of buttons){
     const g = b.g, on = b.id === picked;
     g.fillStyle = b.id==='START' ? '#1f9d46' : on ? '#ffd54a' : '#2b3247';
@@ -892,8 +928,11 @@ function carryCamera(h, gripDown){
     cam.updateMatrixWorld(true);
   }
 }
+const recDot = new THREE.Mesh(new THREE.SphereGeometry(0.007,12,8), new THREE.MeshBasicMaterial({color:0xff2020, depthTest:false}));
+recDot.position.set(-0.13,0.11,-0.55); recDot.renderOrder = 30; recDot.visible = false; camera.add(recDot);
 function updateCamera(dt){
-  if (!cam.visible) return;
+  recDot.visible = !!recorder;
+  if (!cam.visible && !recorder) return;
   cam.updateMatrixWorld(true);
   drawUI();
 
@@ -919,7 +958,7 @@ function updateCamera(dt){
   camTimer -= dt;
   if (camTimer > 0) return;
   camTimer = 1/24;
-  const hidden = [cam, hud.mesh, hurtBall, menu, panel, ...lasers].filter(o => o.visible);
+  const hidden = [cam, recDot, hud.mesh, hurtBall, menu, panel, ...lasers].filter(o => o.visible);
   hidden.forEach(o => o.visible = false);
   camRenderer.render(scene, lens);
   hidden.forEach(o => o.visible = true);
@@ -1018,13 +1057,14 @@ function updateAvatar(){
 // ---------- Item menu (Y button) ----------
 const panel = new THREE.Group(); panel.visible = false; scene.add(panel);
 const items = [];
-for (const [id,y] of [['CAMERA',0.065],['CLOSE',-0.065]]){
+for (const [id,y] of [['CAMERA',0.065],['CLOSE',-0.065],['STOP RECORDING',-0.195]]){
   const b = canvasPanel(0.36,0.11,360,110);
   b.mesh.position.set(0,y,0); b.mesh.userData.id = id; panel.add(b.mesh); items.push(b);
 }
 function drawItems(){
   items.forEach(b => {
     const id = b.mesh.userData.id;
+    b.mesh.visible = id !== 'STOP RECORDING' || !!recorder;
     b.g.fillStyle = id === 'CAMERA' ? '#2b5fd9' : '#2b3247'; b.g.fillRect(0,0,360,110);
     b.g.strokeStyle = '#fff'; b.g.lineWidth = 6; b.g.strokeRect(0,0,360,110);
     b.g.fillStyle = '#fff'; b.g.textAlign = 'center'; b.g.font = 'bold 40px sans-serif';
@@ -1048,8 +1088,9 @@ function useItem(id, h){
     cam.visible = !cam.visible;
     camFresh = true; uiText = '';
     if (cam.visible) placeCamera();
-    else { stopRecording(); hands.forEach(x => x.carry = null); }
+    else hands.forEach(x => x.carry = null);
   }
+  if (id === 'STOP RECORDING') stopRecording();
   togglePanel();
 }
 renderer.xr.addEventListener('sessionend', () => { stopRecording(); cam.visible = false; panel.visible = false; });
@@ -1082,7 +1123,7 @@ function input(){
       }
     } else if (panel.visible){
       caster.set(h.ctrl.getWorldPosition(V()), V(0,0,-1).applyQuaternion(h.ctrl.getWorldQuaternion(new THREE.Quaternion())));
-      const hit = caster.intersectObjects(items.map(x => x.mesh))[0];
+      const hit = caster.intersectObjects(items.map(x => x.mesh).filter(m => m.visible))[0];
       if (trig && !h.prev.trig && hit) useItem(hit.object.userData.id, h);
       else if (b && !h.prev.b && h.source.handedness === 'left') togglePanel();
     } else {
@@ -1124,8 +1165,7 @@ function updateVisuals(dt){
     if (!h.source) continue;
     h.mesh.position.copy(h.pos);
     h.ctrl.getWorldQuaternion(h.mesh.quaternion);
-    const curl = h.holding ? 1 : (h.source.gamepad?.buttons[1]?.value ?? 0);
-    h.mesh.fingers.forEach(f => f.rotation.x = -curl*1.7);
+    poseHand(h, dt);
   }
   gun.visible = state === 'play';
   W.model.visible = true;
@@ -1133,7 +1173,6 @@ function updateVisuals(dt){
   if (holder){
     holder.ctrl.getWorldQuaternion(gun.quaternion);
     gun.position.copy(holder.pos).add(V(0,0.022,-0.028).applyQuaternion(gun.quaternion));
-    holder.mesh.visible = false;
   } else {
     const t = holsterPose();
     const k = 1 - Math.exp(-14*dt);
