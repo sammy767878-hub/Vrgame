@@ -16,7 +16,7 @@
 </script>
 </head>
 <body>
-<div id="info"><b>Bounce Blaster VR - VERSION 10</b><br>
+<div id="info"><b>Bounce Blaster VR - VERSION 11</b><br>
 Open this in your VR headset's browser and press <b>ENTER VR</b>.<br>
 Pick a gun and press <b>START</b>. Hold <b>GRIP</b> by your side to grab it. <b>TRIGGER</b> shoots. <b>A/X</b> or point down reloads. Right stick turns. <b>Y</b> opens the camera menu. <b>B</b> changes guns.
 <div style="margin-top:8px"><b>Play with friends you know</b><br>
@@ -651,7 +651,7 @@ addButton('START',  0.50,0.12,  0,  -0.11);
 function drawMenu(){
   title.g.fillStyle = '#10131f'; title.g.fillRect(0,0,620,100);
   title.g.fillStyle = '#ffd54a'; title.g.textAlign = 'center'; title.g.font = 'bold 44px sans-serif';
-  title.g.fillText(menuTitle, 310, 65); title.g.font = 'bold 22px sans-serif'; title.g.fillText('v10', 590, 85); title.tex.needsUpdate = true;
+  title.g.fillText(menuTitle, 310, 65); title.g.font = 'bold 22px sans-serif'; title.g.fillText('v11', 590, 85); title.tex.needsUpdate = true;
   for (const b of buttons){
     const g = b.g, on = b.id === picked;
     g.fillStyle = b.id==='START' ? '#1f9d46' : on ? '#ffd54a' : '#2b3247';
@@ -1076,6 +1076,28 @@ async function checkOwner(){
 }
 checkOwner(); addEventListener('hashchange', checkOwner);
 
+// ---------- OG tester badge ----------
+const BETA_STARTED = false;          // set to true at beta: no new OG badges after that
+const badge = canvasPanel(0.085,0.085,256,256);
+{
+  const g = badge.g;
+  g.beginPath(); g.arc(128,128,124,0,Math.PI*2); g.fillStyle = '#ffc531'; g.fill();
+  g.beginPath(); g.arc(128,128,104,0,Math.PI*2); g.fillStyle = '#4b2a7b'; g.fill();
+  g.fillStyle = '#ffe27a'; g.textAlign = 'center';
+  g.font = 'bold 96px sans-serif'; g.fillText('OG', 128, 132);
+  g.font = 'bold 34px sans-serif'; g.fillText('TESTER', 128, 184);
+  badge.tex.needsUpdate = true;
+}
+badge.mesh.name = 'og'; badge.mesh.position.set(0.055,-0.27,-0.085); badge.mesh.rotation.y = Math.PI;
+badge.mesh.visible = false; body.add(badge.mesh);
+try { badge.mesh.visible = localStorage.getItem('bbOG') === 'yes'; } catch {}
+function giveOG(){
+  if (BETA_STARTED) return;
+  badge.mesh.visible = true;
+  try { localStorage.setItem('bbOG','yes'); } catch {}
+}
+renderer.xr.addEventListener('sessionstart', giveOG);
+
 // ---------- Microphone ----------
 let micStream = null, micMeter = null, micMuted = false, myMouth = 0, mouthNow = 0;
 const statusLine = text => document.getElementById('netStatus').textContent = text;
@@ -1179,7 +1201,7 @@ function sendPose(dt){
   if (net.timer > 0 || !net.friends.size || !renderer.xr.isPresenting) return;
   net.timer = 1/20;
   const head = headWorld(), q = camera.getWorldQuaternion(new THREE.Quaternion());
-  const msg = {p:head.toArray(), q:q.toArray(), wings:wings[0].group.visible,
+  const msg = {p:head.toArray(), q:q.toArray(), wings:wings[0].group.visible, og:badge.mesh.visible,
     h:hands.map(h => h.source ? {s:h.side, p:h.pos.toArray(), q:h.mesh.quaternion.toArray(), c:{...h.mesh.curl}} : null)};
   net.friends.forEach(f => { if (f.conn?.open) f.conn.send(msg); });
 }
@@ -1198,6 +1220,7 @@ function updateFriends(dt){
     f.torso.updateMatrixWorld(true);
     f.torso.children.filter(o => o.name === 'wing').forEach(w => { w.visible = !!d.wings; });
     setMouth(f.head, f.mouth);
+    f.torso.getObjectByName('og').visible = !!d.og;
     for (const info of d.h){
       if (!info) continue;
       const h = f.hands[info.s < 0 ? 0 : 1];
