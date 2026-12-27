@@ -16,8 +16,8 @@
 </script>
 </head>
 <body>
-<div id="info"><b style="font-size:22px">APEX ROYALE - VERSION 2</b><br>
-Press <b>ENTER VR</b>, then <b>START</b>. Touch crates to get guns, ammo and shields. Stay inside the storm. First to 3 rounds wins.<br>
+<div id="info"><b style="font-size:22px">APEX ROYALE - VERSION 3</b><br>
+Press <b>ENTER VR</b>, then <b>START</b> to look around. Press <b>Y</b> and pick <b>PLAY 1v1</b> to fight. Touch crates to get guns, ammo and shields. Stay inside the storm. First to 3 rounds wins.<br>
 Hold <b>GRIP</b> by your side for your gun. <b>TRIGGER</b> shoots. <b>A/X</b> reloads. <b>Y</b> menu. No friend? You fight a bot.
 <div style="margin-top:8px"><b>1v1 a friend you know</b><br>
 <button id="micBtn">Turn on mic</button> <button id="hostBtn">Make a room</button><br>
@@ -705,7 +705,7 @@ addButton('START',  0.50,0.12,  0,  -0.11);
 function drawMenu(){
   title.g.fillStyle = '#10131f'; title.g.fillRect(0,0,620,100);
   title.g.fillStyle = '#ffd54a'; title.g.textAlign = 'center'; title.g.font = 'bold 44px sans-serif';
-  title.g.fillText(menuTitle, 310, 65); title.g.font = 'bold 22px sans-serif'; title.g.fillText('v2', 590, 85); title.tex.needsUpdate = true;
+  title.g.fillText(menuTitle, 310, 65); title.g.font = 'bold 22px sans-serif'; title.g.fillText('v3', 590, 85); title.tex.needsUpdate = true;
   for (const b of buttons){
     const g = b.g, on = b.id === picked;
     g.fillStyle = b.id==='START' ? '#1f9d46' : on ? '#ffd54a' : '#2b3247';
@@ -736,9 +736,13 @@ function placeMenu(){
 }
 function press(id, h){
   pulse(h,0.6,40); tone(700,0.08,0.15);
+  menu.visible = false;                         // stay in the spawn area
+  say('PRESS Y FOR 1v1', 3);
+}
+function playMatch(){
   if (!net.friends.size) return startMatch();                 // practice against the bot
   match.ready = true; tellFriend({ready:true});
-  menuTitle = 'WAITING FOR FRIEND'; drawMenu(); checkReady();
+  say('WAITING FOR FRIEND', 4); checkReady();
 }
 
 // laser pointers for the menu
@@ -1494,7 +1498,7 @@ function showResult(r){
 }
 function onApex(m){
   const guest = net.spawnX > 0;
-  if (m.ready){ match.theirReady = true; if (state === 'menu' && !match.ready){ menuTitle = 'FRIEND IS READY'; drawMenu(); } checkReady(); }
+  if (m.ready){ match.theirReady = true; if (state === 'menu' && !match.ready) say('FRIEND IS READY - PRESS Y', 4); checkReady(); }
   if (m.go && guest){
     if (!renderer.xr.isPresenting) return;
     if (m.n === 1){ match.a = match.b = 0; match.ready = false; }
@@ -1537,7 +1541,7 @@ function item(pg, id, x, y, w=0.36, h=0.11){
   panel.add(c.mesh); items.push(c);
 }
 [['MIC',0.195],['CAMERA',0.065],['CLOSE',-0.065],['STOP RECORDING',-0.195],['ADMIN',0.325]].forEach(([id,y]) => item('main',id,0,y));
-item('main','WARDROBE',0.38,0.065); item('main','CODES',0.38,-0.065);
+item('main','PLAY 1v1',0.38,0.195); item('main','WARDROBE',0.38,0.065); item('main','CODES',0.38,-0.065);
 [['PUNCH',0.195],['SHOOT',0.065],['FREEZE',-0.065],['BACK',-0.195]].forEach(([id,y]) => item('admin',id,0,y));
 ['TOPHAT','SANTA','CROWN','SHADES','PURPLE','ORANGE','WINGS','BADGE'].forEach((id,i) => item('wear', id, i%2 ? 0.19 : -0.19, 0.195-Math.floor(i/2)*0.13));
 item('wear','BACK',0,-0.325);
@@ -1561,7 +1565,7 @@ function describe(id){
 function drawItems(){
   for (const b of items){
     const {id, page:pg} = b.mesh.userData, g = b.g, W0 = g.canvas.width, H0 = g.canvas.height;
-    b.mesh.visible = pg === page && (id !== 'STOP RECORDING' || !!recorder) && id !== 'ADMIN';
+    b.mesh.visible = pg === page && (id !== 'STOP RECORDING' || !!recorder) && id !== 'ADMIN' && (id !== 'PLAY 1v1' || state === 'menu');
     if (!b.mesh.visible) continue;
     let text = id, under = '', color = '#2b3247';
     if (pg === 'wear' && id !== 'BACK'){ text = NAMES[id]; under = describe(id); if (wearing(id)) color = '#1f9d46'; }
@@ -1571,6 +1575,7 @@ function drawItems(){
     }
     else if (id === 'CAMERA'){ color = '#2b5fd9'; if (cam.visible) text = 'PUT CAMERA AWAY'; }
     else if (id === 'ADMIN') color = '#b8860b';
+    else if (id === 'PLAY 1v1') color = '#d9661f';
     else if (id === 'MIC') text = !micStream ? 'MIC OFF' : micMuted ? 'UNMUTE MIC' : 'MUTE MIC';
     else if (id === 'WARDROBE') under = save.coins + ' coins';
     else if (id === 'SCREEN'){ text = typed || 'TYPE A CODE'; under = netMsg.slice(0,42); color = '#10131f'; }
@@ -1624,6 +1629,7 @@ function useItem(id, h){
     else if (typed.length < 6) typed += id;
     return drawItems();
   }
+  if (id === 'PLAY 1v1'){ togglePanel(); return playMatch(); }
   if (id === 'CAMERA'){
     cam.visible = !cam.visible; camFresh = true; uiText = '';
     if (cam.visible) placeCamera(); else hands.forEach(x => x.carry = null);
@@ -1655,7 +1661,7 @@ function input(){
       const tap = tabletHit(h); h.pointing = !!tap;
       if (tap && trig && !h.prev.trig) tabletPress(tap, h);
       if (b && !h.prev.b && h.source.handedness === 'left') togglePanel();
-      if (menuPlaced && !panel.visible && !tap){
+      if (menu.visible && !panel.visible && !tap){
         const q = h.ctrl.getWorldQuaternion(new THREE.Quaternion());
         caster.set(h.ctrl.getWorldPosition(V()), V(0,0,-1).applyQuaternion(q));
         const hit = caster.intersectObjects(buttons.map(x => x.mesh))[0];
@@ -1702,7 +1708,7 @@ function input(){
 function updateVisuals(dt){
   for (let i=0;i<hands.length;i++){
     const h = hands[i];
-    lasers[i].visible = (state === 'menu' || panel.visible || (cam.visible && h.pointing)) && !!h.source;
+    lasers[i].visible = ((state === 'menu' && menu.visible) || panel.visible || (cam.visible && h.pointing)) && !!h.source;
     h.mesh.visible = !!h.source;
     if (!h.source) continue;
     h.mesh.position.copy(h.pos);
