@@ -16,7 +16,7 @@
 </script>
 </head>
 <body>
-<div id="info"><b>Bounce Blaster VR - VERSION 7</b><br>
+<div id="info"><b>Bounce Blaster VR - VERSION 8</b><br>
 Open this in your VR headset's browser and press <b>ENTER VR</b>.<br>
 Pick a gun and press <b>START</b>. Hold <b>GRIP</b> by your side to grab it. <b>TRIGGER</b> shoots. <b>A/X</b> or point down reloads. Right stick turns. <b>Y</b> opens the camera menu. <b>B</b> changes guns.
 <div id="videos"></div></div>
@@ -608,7 +608,7 @@ addButton('START',  0.50,0.12,  0,  -0.11);
 function drawMenu(){
   title.g.fillStyle = '#10131f'; title.g.fillRect(0,0,620,100);
   title.g.fillStyle = '#ffd54a'; title.g.textAlign = 'center'; title.g.font = 'bold 44px sans-serif';
-  title.g.fillText(menuTitle, 310, 65); title.g.font = 'bold 22px sans-serif'; title.g.fillText('v7', 590, 85); title.tex.needsUpdate = true;
+  title.g.fillText(menuTitle, 310, 65); title.g.font = 'bold 22px sans-serif'; title.g.fillText('v8', 590, 85); title.tex.needsUpdate = true;
   for (const b of buttons){
     const g = b.g, on = b.id === picked;
     g.fillStyle = b.id==='START' ? '#1f9d46' : on ? '#ffd54a' : '#2b3247';
@@ -866,11 +866,34 @@ function droneSpot(head, yaw){
   for (const s of solids) if (ray.intersectBox(s.box, q)) d = Math.min(d, Math.max(0.2, q.distanceTo(head)-0.2));
   return head.clone().addScaledVector(dir, d);
 }
+function placeCamera(){
+  const yaw = new THREE.Euler().setFromQuaternion(camera.getWorldQuaternion(new THREE.Quaternion()), 'YXZ').y;
+  const head = headWorld(), fwd = V(-Math.sin(yaw), 0, -Math.cos(yaw));
+  const ray = new THREE.Ray(head, fwd), q = V();
+  let d = 0.75;
+  for (const s of solids) if (ray.intersectBox(s.box, q)) d = Math.min(d, Math.max(0.3, q.distanceTo(head)-0.15));
+  cam.position.copy(head).addScaledVector(fwd, d);
+  cam.position.y = Math.max(0.15, head.y - 0.12);
+  cam.rotation.set(0, yaw, 0);
+  cam.updateMatrixWorld(true);
+}
+// hold grip next to the camera to move it, let go to leave it there
+function carryCamera(h, gripDown){
+  const q = h.ctrl.getWorldQuaternion(new THREE.Quaternion());
+  if (cam.visible && gripDown && !h.prev.grip && !h.holding && !hands.some(o => o.carry) && h.pos.distanceTo(cam.position) < 0.25){
+    const inv = q.clone().invert();
+    h.carry = {offset:cam.position.clone().sub(h.pos).applyQuaternion(inv), turn:inv.clone().multiply(cam.quaternion)};
+    pulse(h,0.5,40);
+  }
+  if (!gripDown || !cam.visible) h.carry = null;
+  if (h.carry){
+    cam.position.copy(h.carry.offset).applyQuaternion(q).add(h.pos);
+    cam.quaternion.copy(q).multiply(h.carry.turn);
+    cam.updateMatrixWorld(true);
+  }
+}
 function updateCamera(dt){
-  const h = hands.find(x => x.source?.handedness === 'left');
-  if (!cam.visible || !h) return;
-  h.ctrl.getWorldQuaternion(cam.quaternion);
-  cam.position.copy(h.pos).add(V(0.12,0.17,-0.04).applyQuaternion(cam.quaternion));
+  if (!cam.visible) return;
   cam.updateMatrixWorld(true);
   drawUI();
 
@@ -1024,8 +1047,8 @@ function useItem(id, h){
   if (id === 'CAMERA'){
     cam.visible = !cam.visible;
     camFresh = true; uiText = '';
-    if (cam.visible){ const l = hands.find(x => x.source?.handedness === 'left'); if (l) l.holding = false; }
-    else stopRecording();
+    if (cam.visible) placeCamera();
+    else { stopRecording(); hands.forEach(x => x.carry = null); }
   }
   togglePanel();
 }
@@ -1063,12 +1086,12 @@ function input(){
       if (trig && !h.prev.trig && hit) useItem(hit.object.userData.id, h);
       else if (b && !h.prev.b && h.source.handedness === 'left') togglePanel();
     } else {
-      const holdingCam = cam.visible && h.source.handedness === 'left';
-      const tap = holdingCam ? null : tabletHit(h);
+      carryCamera(h, gripDown);
+      let tap = tabletHit(h);
+      if (tap && tap.distance > 1.5) tap = null;
       h.pointing = !!tap;
       if (tap && trig && !h.prev.trig) tabletPress(tap, h);
-      if (holdingCam && trig && !h.prev.trig){ recorder ? stopRecording() : startRecording(); pulse(h,0.5,60); }
-      if (!holdingCam && gripDown && !h.prev.grip && !hands.some(o => o.holding)){
+      if (!h.carry && gripDown && !h.prev.grip && !hands.some(o => o.holding)){
         if (h.pos.distanceTo(gun.position) < 0.35){ h.holding = true; holsterSide = h.side; pulse(h,0.6,50); tone(320,0.06,0.2); }
       }
       if (!gripDown && h.holding){ h.holding = false; pulse(h,0.2,20); }
