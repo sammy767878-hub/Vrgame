@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Apex 1v1</title>
+<title>Apex Royal</title>
 <style>
   body{margin:0;overflow:hidden;background:#0b0f1a;font-family:sans-serif;color:#fff}
   #info{position:fixed;top:12px;left:12px;right:12px;max-width:440px;background:#000a;padding:12px 16px;border-radius:10px;font-size:14px;line-height:1.5}
@@ -16,7 +16,7 @@
 </script>
 </head>
 <body>
-<div id="info"><b style="font-size:22px">APEX 1v1</b><br>
+<div id="info"><b style="font-size:22px">APEX ROYAL</b><br>
 Press <b>ENTER VR</b>, then <b>START</b>. Touch crates to get guns, ammo and shields. Stay inside the storm. First to 3 rounds wins.<br>
 Hold <b>GRIP</b> by your side for your gun. <b>TRIGGER</b> shoots. <b>A/X</b> reloads. <b>Y</b> menu. No friend? You fight a bot.
 <div style="margin-top:8px"><b>1v1 a friend you know</b><br>
@@ -670,7 +670,7 @@ function drawBoard(){
   const g = board.g;
   g.fillStyle = '#10131f'; g.fillRect(0,0,1024,512);
   g.textAlign = 'center'; g.fillStyle = '#ff7a2f'; g.font = 'bold 120px sans-serif';
-  g.fillText('APEX 1v1', 512, 140);
+  g.fillText('APEX ROYAL', 512, 140);
   g.fillStyle = '#fff'; g.font = '46px sans-serif';
   ['Touch crates to get loot', 'Hold GRIP by your side to grab your gun', 'Stay inside the purple storm',
    net.code ? 'Room ' + net.code + (net.friends.size ? '  -  friend is here' : '') : 'First to 3 rounds wins'].forEach((t,i)=>g.fillText(t,512,240+i*68));
@@ -681,7 +681,7 @@ let closePanel = () => {};
 
 // ---------- Start menu ----------
 const menu = new THREE.Group(); scene.add(menu);
-let picked = 'PISTOL', menuTitle = 'APEX 1v1', menuWait = 0, menuPlaced = false;
+let picked = 'PISTOL', menuTitle = 'APEX ROYAL', menuWait = 0, menuPlaced = false;
 const title = canvasPanel(0.62,0.1,620,100); title.mesh.position.set(0,0.17,0); menu.add(title.mesh);
 const buttons = [];
 function addButton(id, w, h, x, y){
@@ -1700,8 +1700,8 @@ function updateVisuals(dt){
 }
 
 closePanel = () => { panel.visible = false; };
-renderer.xr.addEventListener('sessionstart', () => openMenu('APEX 1v1'));
-openMenu('APEX 1v1');
+renderer.xr.addEventListener('sessionstart', () => openMenu('APEX ROYAL'));
+openMenu('APEX ROYAL');
 drawBoard();
 
 // ---------- Main loop ----------
