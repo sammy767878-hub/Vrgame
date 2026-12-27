@@ -16,7 +16,7 @@
 </script>
 </head>
 <body>
-<div id="info"><b>Bounce Blaster VR - VERSION 6</b><br>
+<div id="info"><b>Bounce Blaster VR - VERSION 7</b><br>
 Open this in your VR headset's browser and press <b>ENTER VR</b>.<br>
 Pick a gun and press <b>START</b>. Hold <b>GRIP</b> by your side to grab it. <b>TRIGGER</b> shoots. <b>A/X</b> or point down reloads. Right stick turns. <b>Y</b> opens the camera menu. <b>B</b> changes guns.
 <div id="videos"></div></div>
@@ -608,7 +608,7 @@ addButton('START',  0.50,0.12,  0,  -0.11);
 function drawMenu(){
   title.g.fillStyle = '#10131f'; title.g.fillRect(0,0,620,100);
   title.g.fillStyle = '#ffd54a'; title.g.textAlign = 'center'; title.g.font = 'bold 44px sans-serif';
-  title.g.fillText(menuTitle, 310, 65); title.g.font = 'bold 22px sans-serif'; title.g.fillText('v6', 590, 85); title.tex.needsUpdate = true;
+  title.g.fillText(menuTitle, 310, 65); title.g.font = 'bold 22px sans-serif'; title.g.fillText('v7', 590, 85); title.tex.needsUpdate = true;
   for (const b of buttons){
     const g = b.g, on = b.id === picked;
     g.fillStyle = b.id==='START' ? '#1f9d46' : on ? '#ffd54a' : '#2b3247';
@@ -809,15 +809,16 @@ function drawUI(){
 }
 function addLink(blob, name, text){
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob); a.download = name; a.textContent = text;
+  a.href = URL.createObjectURL(blob); a.download = name.replace('.', '-' + Date.now() + '.'); a.textContent = text;
   a.style.cssText = 'display:block;margin-top:8px;padding:10px;background:#1f9d46;color:#fff;border-radius:8px;text-align:center';
   document.getElementById('videos').appendChild(a);
+  a.click();   // saves to Downloads right away; the button stays as a backup
 }
 function startRecording(){
   try {
     const stream = camCanvas.captureStream(0), video = stream.getVideoTracks()[0];
     if (recAudio) stream.addTrack(recAudio.stream.getAudioTracks()[0].clone());
-    const type = ['video/webm;codecs=vp8,opus','video/webm','video/mp4'].find(t => MediaRecorder.isTypeSupported(t));
+    const type = ['video/mp4;codecs=avc1.42E01E,mp4a.40.2','video/mp4','video/webm;codecs=vp8,opus','video/webm'].find(t => MediaRecorder.isTypeSupported(t));
     const chunks = [], r = new MediaRecorder(stream, type ? {mimeType:type} : {});
     r.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
     r.onstop = () => {
@@ -946,7 +947,39 @@ part(body, new THREE.TubeGeometry(curl,40,0.022,8), fur, 0,0,0);
 ball(body, coral, 0.033, 0,-0.24,0.32);
 const arms = [0,1].map(() => part(scene, cyl(0.028,1,10), fur, 0,0,0));
 
+// ---------- Owner-only golden wings ----------
+const OWNER_HASH = '60abb15fa80226137b4cb92006b8aa4c07f052f707068d166c1aacb9a4bbfc2d';
+const gold = new THREE.MeshStandardMaterial({color:0xffc531, metalness:0.65, roughness:0.28, emissive:0x6b4500, side:THREE.DoubleSide});
+const goldLight = new THREE.MeshStandardMaterial({color:0xffe27a, metalness:0.5, roughness:0.3, emissive:0x7a5a00, side:THREE.DoubleSide});
+const wings = [-1,1].map(s => {
+  const w = new THREE.Group(); w.position.set(s*0.05,-0.22,0.17); body.add(w);
+  const rows = [[9,0.30,0.00,gold],[7,0.20,0.014,goldLight],[5,0.12,0.028,gold]];
+  for (const [count,len,z,mat] of rows) for (let i=0;i<count;i++){
+    const t = i/(count-1), L = len*(0.65+0.55*t);
+    const f = new THREE.Group(); f.position.set(s*(0.03+t*0.30), 0.04+Math.sin(t*2.4)*0.13, z); f.rotation.z = s*(0.15+t*0.95); w.add(f);
+    const feather = part(f, new THREE.SphereGeometry(0.5,12,8), mat, 0,-L/2,0); feather.scale.set(0.065,L,0.012);
+  }
+  for (let i=0;i<8;i++){ const t=i/7; ball(w, goldLight, 0.026-t*0.010, s*(0.03+t*0.30), 0.04+Math.sin(t*2.4)*0.13, 0.02); }
+  w.visible = false; return {group:w, s};
+});
+function unlockWings(){ wings.forEach(w => w.group.visible = true); }
+try { if (localStorage.getItem('bbOwner') === OWNER_HASH) unlockWings(); } catch {}
+async function checkOwner(){
+  const key = new URLSearchParams(location.hash.slice(1)).get('owner');
+  if (!key) return;
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
+  const hex = [...new Uint8Array(bytes)].map(b => b.toString(16).padStart(2,'0')).join('');
+  if (hex !== OWNER_HASH) return;
+  unlockWings();
+  try { localStorage.setItem('bbOwner', OWNER_HASH); } catch {}
+  window.history.replaceState(null, '', location.pathname);   // hide the key from the address bar
+  document.getElementById('info').insertAdjacentHTML('afterbegin', '<b style="color:#ffd54a">OWNER WINGS UNLOCKED</b><br>');
+}
+checkOwner(); addEventListener('hashchange', checkOwner);
+
 function updateAvatar(){
+  const flap = Math.sin(performance.now()/450)*0.22 + Math.min(0.5, vel.length()*0.1)*Math.sin(performance.now()/90);
+  wings.forEach(w => w.group.rotation.y = -w.s*(0.25+flap));
   const head = headWorld(), q = camera.getWorldQuaternion(new THREE.Quaternion());
   monkeyHead.position.copy(head); monkeyHead.quaternion.copy(q);
   body.position.copy(head); body.rotation.y = new THREE.Euler().setFromQuaternion(q,'YXZ').y;
