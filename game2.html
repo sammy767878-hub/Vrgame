@@ -16,11 +16,15 @@
 </script>
 </head>
 <body>
-<div id="info"><b>Bounce Blaster VR - VERSION 9</b><br>
+<div id="info"><b>Bounce Blaster VR - VERSION 10</b><br>
 Open this in your VR headset's browser and press <b>ENTER VR</b>.<br>
 Pick a gun and press <b>START</b>. Hold <b>GRIP</b> by your side to grab it. <b>TRIGGER</b> shoots. <b>A/X</b> or point down reloads. Right stick turns. <b>Y</b> opens the camera menu. <b>B</b> changes guns.
-<div id="videos"></div></div>
+<div style="margin-top:8px"><b>Play with friends you know</b><br>
+<button id="micBtn">Turn on mic</button> <button id="hostBtn">Make a room</button><br>
+<input id="codeBox" inputmode="numeric" maxlength="6" placeholder="6 digit code" size="10"> <button id="joinBtn">Join</button>
+<div id="netStatus"></div></div><div id="videos"></div></div>
 
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
 <script type="module">
 import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
@@ -336,12 +340,15 @@ function poseHand(h, dt){
   c.grip += (grip - c.grip)*k;
   c.trigger += ((h.holding ? 0.35 + trig*0.3 : trig) - c.trigger)*k;
   c.thumb += (Math.max(grip, thumbDown ? 0.7 : 0) - c.thumb)*k;
+  curlHand(m, h.side, c);
+}
+function curlHand(m, side, c){
   m.fingers.forEach((joints,i) => {
     const amount = i === 0 ? c.trigger : c.grip;
     const max = [1.35,1.55,1.15];
     joints.forEach((j,n) => j.rotation.x = -(0.12 + amount*max[n]));
   });
-  m.thumbBase.rotation.set(-0.15 - c.thumb*0.55, h.side*(0.65 - c.thumb*0.55), 0);
+  m.thumbBase.rotation.set(-0.15 - c.thumb*0.55, side*(0.65 - c.thumb*0.55), 0);
   m.thumb[1].rotation.x = -(0.1 + c.thumb*0.9);
 }
 
@@ -620,7 +627,7 @@ function drawBoard(){
   ['Wave ' + wave + '     Best ' + best,
    'Hold GRIP by your side to grab your gun',
    'Red glow means they are about to shoot',
-   'Headshots do triple damage'].forEach((t,i)=>g.fillText(t,512,240+i*68));
+   net.code ? 'Room ' + net.code + '     Friends here: ' + net.friends.size : 'Headshots do triple damage'].forEach((t,i)=>g.fillText(t,512,240+i*68));
   board.tex.needsUpdate = true;
 }
 
@@ -644,7 +651,7 @@ addButton('START',  0.50,0.12,  0,  -0.11);
 function drawMenu(){
   title.g.fillStyle = '#10131f'; title.g.fillRect(0,0,620,100);
   title.g.fillStyle = '#ffd54a'; title.g.textAlign = 'center'; title.g.font = 'bold 44px sans-serif';
-  title.g.fillText(menuTitle, 310, 65); title.g.font = 'bold 22px sans-serif'; title.g.fillText('v9', 590, 85); title.tex.needsUpdate = true;
+  title.g.fillText(menuTitle, 310, 65); title.g.font = 'bold 22px sans-serif'; title.g.fillText('v10', 590, 85); title.tex.needsUpdate = true;
   for (const b of buttons){
     const g = b.g, on = b.id === picked;
     g.fillStyle = b.id==='START' ? '#1f9d46' : on ? '#ffd54a' : '#2b3247';
@@ -677,7 +684,7 @@ function press(id, h){
 }
 function startGame(){
   clearFight();
-  rig.position.set(0,0,4); rig.updateMatrixWorld(true);
+  rig.position.set(net.spawnX,0,4); rig.updateMatrixWorld(true);
   vel.set(0,0,0); history = []; wasPlanted = false; hands.forEach(h => h.fresh = true);
   hp = 100; score = 0; wave = 0; waveTimer = 3; state = 'play';
   menu.visible = false; hud.mesh.visible = true;
@@ -997,6 +1004,16 @@ part(monkeyHead, new THREE.TorusGeometry(0.030,0.005,8,20,Math.PI), black, 0,-0.
 part(monkeyHead, cyl(0.007,0.07,8), leaf, 0,0.165,0.02);
 ball(monkeyHead, leaf, 0.045,  0.040,0.205,0.02, 1.2,0.25,0.7).rotation.z = 0.5;
 ball(monkeyHead, leaf, 0.033, -0.030,0.195,0.02, 1.2,0.25,0.7).rotation.z = -0.6;
+const smile = monkeyHead.children.find(o => o.geometry?.type === 'TorusGeometry'); smile.name = 'smile';
+const mouth = new THREE.Group(); mouth.name = 'mouth'; mouth.position.set(0,-0.068,-0.134); monkeyHead.add(mouth);
+ball(mouth, black, 0.026, 0,0,0, 1.25,1,0.45);
+ball(mouth, coral, 0.014, 0,-0.012,-0.007, 1.3,0.55,0.4);
+mouth.visible = false;
+function setMouth(head, level){
+  const m = head.getObjectByName('mouth'), sm = head.getObjectByName('smile');
+  m.visible = level > 0.06; sm.visible = !m.visible;
+  m.scale.y = 0.25 + level*0.95;
+}
 monkeyHead.traverse(o => o.layers.set(3));      // hidden from your own eyes, seen by mirror and camera
 
 const body = new THREE.Group(); scene.add(body);
@@ -1007,7 +1024,27 @@ for (const s of [-1,1]){ ball(body, fur, 0.065, s*0.09,-0.40,0.05); ball(body, c
 const curl = new THREE.CatmullRomCurve3([V(0,-0.36,0.15),V(0,-0.40,0.32),V(0,-0.24,0.42),V(0,-0.12,0.34),V(0,-0.20,0.27),V(0,-0.24,0.32)]);
 part(body, new THREE.TubeGeometry(curl,40,0.022,8), fur, 0,0,0);
 ball(body, coral, 0.033, 0,-0.24,0.32);
-const arms = [0,1].map(() => part(scene, cyl(0.028,1,10), fur, 0,0,0));
+function makeArm(){
+  const g = new THREE.Group(); scene.add(g);
+  g.upper = part(g, cyl(0.030,1,10), fur, 0,0,0);
+  g.lower = part(g, cyl(0.026,1,10), fur, 0,0,0);
+  g.elbow = part(g, new THREE.SphereGeometry(0.031,12,8), fur, 0,0,0);
+  return g;
+}
+function stretch(seg, from, to){
+  const d = to.clone().sub(from), len = d.length();
+  seg.position.copy(from).addScaledVector(d,0.5); seg.scale.y = Math.max(0.01,len);
+  seg.quaternion.setFromUnitVectors(V(0,1,0), d.normalize());
+}
+// the arm stops at the wrist and comes in from behind the hand
+function poseArm(arm, shoulder, hand){
+  hand.updateMatrixWorld(true);
+  const wrist = hand.children[0].localToWorld(V(0,0.028,0.078));
+  const behind = wrist.clone().add(V(0,0,0.2).applyQuaternion(hand.quaternion));
+  const elbow = shoulder.clone().lerp(wrist,0.5).lerp(behind,0.6); elbow.y -= 0.03;
+  stretch(arm.upper, shoulder, elbow); stretch(arm.lower, elbow, wrist); arm.elbow.position.copy(elbow);
+}
+const arms = [makeArm(), makeArm()];
 
 // ---------- Owner-only golden wings ----------
 const OWNER_HASH = '60abb15fa80226137b4cb92006b8aa4c07f052f707068d166c1aacb9a4bbfc2d';
@@ -1022,7 +1059,7 @@ const wings = [-1,1].map(s => {
     const feather = part(f, new THREE.SphereGeometry(0.5,12,8), mat, 0,-L/2,0); feather.scale.set(0.065,L,0.012);
   }
   for (let i=0;i<8;i++){ const t=i/7; ball(w, goldLight, 0.026-t*0.010, s*(0.03+t*0.30), 0.04+Math.sin(t*2.4)*0.13, 0.02); }
-  w.visible = false; return {group:w, s};
+  w.visible = false; w.name = 'wing'; return {group:w, s};
 });
 function unlockWings(){ wings.forEach(w => w.group.visible = true); }
 try { if (localStorage.getItem('bbOwner') === OWNER_HASH) unlockWings(); } catch {}
@@ -1039,25 +1076,162 @@ async function checkOwner(){
 }
 checkOwner(); addEventListener('hashchange', checkOwner);
 
-function updateAvatar(){
+// ---------- Microphone ----------
+let micStream = null, micMeter = null, micMuted = false, myMouth = 0, mouthNow = 0;
+const statusLine = text => document.getElementById('netStatus').textContent = text;
+function makeMeter(stream){
+  const an = actx.createAnalyser(); an.fftSize = 512;
+  actx.createMediaStreamSource(stream).connect(an);
+  const data = new Float32Array(an.fftSize);
+  return () => {
+    an.getFloatTimeDomainData(data);
+    let sum = 0; for (const x of data) sum += x*x;
+    return THREE.MathUtils.clamp((Math.sqrt(sum/data.length)-0.012)*11, 0, 1);
+  };
+}
+async function startMic(){
+  initAudio(); actx.resume();
+  if (micStream) return true;
+  try {
+    micStream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true, noiseSuppression:true}});
+    micMeter = makeMeter(micStream); statusLine('Mic is on');
+    return true;
+  } catch { statusLine('Mic is blocked. Allow the microphone and try again.'); return false; }
+}
+
+// ---------- Friends (private rooms) ----------
+const net = {peer:null, code:'', spawnX:0, friends:new Map(), timer:0};
+const ROOM = 'bounceblaster-room-';
+function getFriend(id){
+  let f = net.friends.get(id);
+  if (f) return f;
+  const head = monkeyHead.clone(), torso = body.clone();
+  head.traverse(o => o.layers.set(0));
+  head.visible = torso.visible = false; scene.add(head, torso);
+  const hs = [-1,1].map(side => { const m = makeHandMesh(side); m.visible = false; return {side, mesh:m, arm:makeArm(), pos:V(), q:new THREE.Quaternion()}; });
+  hs.forEach(h => h.arm.visible = false);
+  f = {head, torso, hands:hs, conn:null, call:null, audio:null, meter:null, pose:null, seen:0, mouth:0, fresh:true};
+  net.friends.set(id, f); return f;
+}
+function dropFriend(id){
+  const f = net.friends.get(id); if (!f) return;
+  net.friends.delete(id);
+  scene.remove(f.head, f.torso); f.hands.forEach(h => scene.remove(h.mesh, h.arm));
+  if (f.audio) f.audio.srcObject = null;
+  f.call?.close(); f.conn?.close();
+  statusLine('A friend left. Room ' + net.code); drawBoard();
+}
+function hearCall(call){
+  const f = getFriend(call.peer); f.call = call;
+  call.on('stream', stream => {
+    if (f.audio) return;
+    f.audio = new Audio(); f.audio.srcObject = stream; f.audio.autoplay = true; f.audio.play().catch(()=>{});
+    f.meter = makeMeter(stream);
+  });
+}
+function wire(conn){
+  const f = getFriend(conn.peer); f.conn = conn;
+  conn.on('open', () => { statusLine('Connected! Room ' + net.code); drawBoard(); });
+  conn.on('data', d => {
+    if (d.full){ statusLine('That room is full'); dropFriend(conn.peer); }
+    else if (d.welcome){                                  // the room owner tells us who else is here
+      net.spawnX = d.slot*1.1;
+      hearCall(net.peer.call(conn.peer, micStream));
+      d.others.forEach(id => { wire(net.peer.connect(id)); hearCall(net.peer.call(id, micStream)); });
+    } else if (d.p){ f.pose = d; f.seen = performance.now(); }
+  });
+  conn.on('close', () => dropFriend(conn.peer));
+}
+async function enterRoom(code, hosting){
+  if (!window.Peer) return statusLine('Online play did not load. Reload the page.');
+  if (!await startMic()) return;
+  net.peer?.destroy(); [...net.friends.keys()].forEach(dropFriend);
+  net.code = code; net.spawnX = 0; statusLine('Connecting...');
+  const peer = net.peer = hosting ? new Peer(ROOM+code) : new Peer();
+  peer.on('open', () => {
+    if (hosting) statusLine('Your room code is ' + code + '. Tell it only to friends you know.');
+    else wire(peer.connect(ROOM+code));
+    drawBoard();
+  });
+  peer.on('connection', conn => {
+    if (net.friends.size >= 3 && !net.friends.has(conn.peer)){ conn.on('open', () => conn.send({full:true})); return; }
+    const others = [...net.friends.keys()].filter(id => id !== conn.peer);
+    wire(conn);
+    if (hosting) conn.on('open', () => conn.send({welcome:true, others, slot:others.length+1}));
+  });
+  peer.on('call', call => {
+    if (!net.friends.has(call.peer) && net.friends.size >= 3) return call.close();
+    call.answer(micStream); hearCall(call);
+  });
+  peer.on('error', e => {
+    if (e.type === 'peer-unavailable' && !hosting){ dropFriend(ROOM+code); net.code = ''; statusLine('No room has that code'); }
+    else statusLine('Online error: ' + e.type);
+  });
+}
+document.getElementById('micBtn').onclick = startMic;
+document.getElementById('hostBtn').onclick = () => enterRoom(String(100000 + crypto.getRandomValues(new Uint32Array(1))[0] % 900000), true);
+document.getElementById('joinBtn').onclick = () => {
+  const code = document.getElementById('codeBox').value.trim();
+  if (/^\d{6}$/.test(code)) enterRoom(code, false); else statusLine('Type the 6 digit code');
+};
+function sendPose(dt){
+  net.timer -= dt;
+  if (net.timer > 0 || !net.friends.size || !renderer.xr.isPresenting) return;
+  net.timer = 1/20;
+  const head = headWorld(), q = camera.getWorldQuaternion(new THREE.Quaternion());
+  const msg = {p:head.toArray(), q:q.toArray(), wings:wings[0].group.visible,
+    h:hands.map(h => h.source ? {s:h.side, p:h.pos.toArray(), q:h.mesh.quaternion.toArray(), c:{...h.mesh.curl}} : null)};
+  net.friends.forEach(f => { if (f.conn?.open) f.conn.send(msg); });
+}
+function updateFriends(dt){
+  const k = 1 - Math.exp(-18*dt), now = performance.now();
+  net.friends.forEach(f => {
+    const d = f.pose, live = !!d && now - f.seen < 3000;
+    f.head.visible = f.torso.visible = live;
+    f.hands.forEach(h => h.mesh.visible = h.arm.visible = false);
+    f.mouth += ((f.meter ? f.meter() : 0) - f.mouth) * (1 - Math.exp(-25*dt));
+    if (!live){ f.fresh = true; return; }
+    const t = f.fresh ? 1 : k;
+    const q = new THREE.Quaternion().fromArray(d.q);
+    f.head.position.lerp(V().fromArray(d.p), t); f.head.quaternion.slerp(q, t);
+    f.torso.position.copy(f.head.position); f.torso.rotation.y = new THREE.Euler().setFromQuaternion(f.head.quaternion,'YXZ').y;
+    f.torso.updateMatrixWorld(true);
+    f.torso.children.filter(o => o.name === 'wing').forEach(w => { w.visible = !!d.wings; });
+    setMouth(f.head, f.mouth);
+    for (const info of d.h){
+      if (!info) continue;
+      const h = f.hands[info.s < 0 ? 0 : 1];
+      h.mesh.visible = h.arm.visible = true;
+      h.pos.lerp(V().fromArray(info.p), t); h.q.slerp(new THREE.Quaternion().fromArray(info.q), t);
+      h.mesh.position.copy(h.pos); h.mesh.quaternion.copy(h.q);
+      curlHand(h.mesh, h.side, info.c);
+      poseArm(h.arm, f.torso.localToWorld(V(h.side*0.12,-0.21,0.07)), h.mesh);
+    }
+    f.fresh = false;
+  });
+}
+
+function updateAvatar(dt){
   const flap = Math.sin(performance.now()/450)*0.22 + Math.min(0.5, vel.length()*0.1)*Math.sin(performance.now()/90);
   wings.forEach(w => w.group.rotation.y = -w.s*(0.25+flap));
   const head = headWorld(), q = camera.getWorldQuaternion(new THREE.Quaternion());
   monkeyHead.position.copy(head); monkeyHead.quaternion.copy(q);
   body.position.copy(head); body.rotation.y = new THREE.Euler().setFromQuaternion(q,'YXZ').y;
   body.updateMatrixWorld(true);
+  mouthNow = micMeter ? micMeter() : 0;
+  myMouth += (mouthNow - myMouth) * (1 - Math.exp(-25*dt));
+  setMouth(monkeyHead, myMouth);
   hands.forEach((h,i) => {
-    const arm = arms[i]; arm.visible = !!h.source; if (!h.source) return;
-    const from = body.localToWorld(V(h.side*0.12,-0.21,0.07)), d = h.pos.clone().sub(from), len = d.length();
-    arm.position.copy(from).addScaledVector(d, 0.5); arm.scale.y = Math.max(0.01,len);
-    arm.quaternion.setFromUnitVectors(V(0,1,0), d.normalize());
+    arms[i].visible = !!h.source;
+    if (h.source) poseArm(arms[i], body.localToWorld(V(h.side*0.12,-0.21,0.07)), h.mesh);
   });
+  updateFriends(dt); sendPose(dt);
 }
 
 // ---------- Item menu (Y button) ----------
 const panel = new THREE.Group(); panel.visible = false; scene.add(panel);
 const items = [];
-for (const [id,y] of [['CAMERA',0.065],['CLOSE',-0.065],['STOP RECORDING',-0.195]]){
+for (const [id,y] of [['CAMERA',0.065],['CLOSE',-0.065],['STOP RECORDING',-0.195],['MIC',0.195]]){
   const b = canvasPanel(0.36,0.11,360,110);
   b.mesh.position.set(0,y,0); b.mesh.userData.id = id; panel.add(b.mesh); items.push(b);
 }
@@ -1068,7 +1242,7 @@ function drawItems(){
     b.g.fillStyle = id === 'CAMERA' ? '#2b5fd9' : '#2b3247'; b.g.fillRect(0,0,360,110);
     b.g.strokeStyle = '#fff'; b.g.lineWidth = 6; b.g.strokeRect(0,0,360,110);
     b.g.fillStyle = '#fff'; b.g.textAlign = 'center'; b.g.font = 'bold 40px sans-serif';
-    b.g.fillText(id === 'CAMERA' && cam.visible ? 'PUT CAMERA AWAY' : id, 180, 70);
+    b.g.fillText(id === 'CAMERA' && cam.visible ? 'PUT CAMERA AWAY' : id === 'MIC' ? (!micStream ? 'MIC OFF' : micMuted ? 'UNMUTE MIC' : 'MUTE MIC') : id, 180, 70);
     b.tex.needsUpdate = true;
   });
 }
@@ -1091,6 +1265,7 @@ function useItem(id, h){
     else hands.forEach(x => x.carry = null);
   }
   if (id === 'STOP RECORDING') stopRecording();
+  if (id === 'MIC' && micStream){ micMuted = !micMuted; micStream.getAudioTracks().forEach(t => t.enabled = !micMuted); }
   togglePanel();
 }
 renderer.xr.addEventListener('sessionend', () => { stopRecording(); cam.visible = false; panel.visible = false; });
@@ -1246,7 +1421,7 @@ renderer.setAnimationLoop(() => {
   } else rig.updateMatrixWorld(true);
 
   updateVisuals(dt);
-  updateAvatar();
+  updateAvatar(dt);
   if (renderer.xr.isPresenting) updateCamera(dt);
   renderer.render(scene, camera);
 });
