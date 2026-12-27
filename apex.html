@@ -64,7 +64,7 @@ document.body.appendChild(VRButton.createButton(renderer));
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x0b0f1a);
-scene.fog = new THREE.Fog(0x0b0f1a, 18, 40);
+scene.fog = new THREE.Fog(0x0b0f1a, 30, 90);
 const camera = new THREE.PerspectiveCamera(75, innerWidth/innerHeight, 0.02, 100);
 camera.position.set(0,1.6,0);
 const rig = new THREE.Group();
@@ -115,6 +115,17 @@ for (const s of [-1,1]){
 }
 block(0,1.5,0, 1.8,3,1.8, '#56606e');              // middle tower
 block(-3,0.6,0, 1,1.2,1, '#8a5a2b'); block(3,0.6,-3.5, 1,1.2,1, '#8a5a2b'); block(-3,0.6,3.5, 1,1.2,1, '#8a5a2b');
+
+// ---------- Spawn area (centre is at z = 60) ----------
+const LZ = 60;
+block(0,-0.5,LZ, 44,1,44, '#4f8a46', 0.3);                        // grass
+for (const s of [-1,1]){ block(s*22.5,2,LZ, 1,4,44, '#c9a46a'); block(0,2,LZ+s*22.5, 44,4,1, '#c9a46a'); }
+for (const x of [-1,1]) for (const z of [-1,1]){
+  block(x*17,2.5,LZ+z*17, 3,5,3, '#8d6e63');                      // corner towers
+  block(x*13,0.1,LZ+z*13, 2,0.2,2, '#ff3d9a', 1, true);           // bounce pads
+  block(x*10,0.5,LZ+z*4, 2,1,2, '#d9822b');
+}
+block(0,0.4,LZ-12, 7,0.8,4, '#5c7cab'); block(0,0.2,LZ-9.4, 4,0.4,1.2, '#5c7cab');    // stage
 
 // Push a sphere out of one box. Returns the surface normal, or null.
 const _c = V();
@@ -665,7 +676,7 @@ function reload(h){
 
 // ---------- Scoreboard ----------
 const board = canvasPanel(5,2.5,1024,512);
-board.mesh.position.set(0,4.6,-12.98); scene.add(board.mesh);
+board.mesh.position.set(0,3.2,LZ-14.2); scene.add(board.mesh);
 function drawBoard(){
   const g = board.g;
   g.fillStyle = '#10131f'; g.fillRect(0,0,1024,512);
@@ -714,7 +725,7 @@ function drawMenu(){
 function openMenu(text){
   match.phase = 'lobby'; match.ready = false; closePanel(); state = 'menu'; menuTitle = text; menuWait = 1.0; menuPlaced = false; menu.visible = false;
   clearFight(); clearCrates(); storm.visible = false; hands.forEach(h => { h.holding = false; h.planted = false; h.fresh = true; });
-  goToStart();
+  goToStart(); hp = 100; knocked = 0;
   hud.mesh.visible = false; vel.set(0,0,0); history = []; wasPlanted = false; drawMenu();
 }
 function placeMenu(){
@@ -1012,9 +1023,9 @@ function updateCamera(dt){
 }
 
 // ---------- Mirror ----------
-block(-12.9,1.05,9, 0.12,2.1,2.6, '#8a5a2b');
+block(-5.1,1.05,LZ+5, 0.12,2.1,2.6, '#8a5a2b');
 const mirror = new Reflector(new THREE.PlaneGeometry(2.4,1.9), {textureWidth:768, textureHeight:608, color:0xbbbbbb});
-mirror.position.set(-12.83,1.05,9); mirror.rotation.y = Math.PI/2; scene.add(mirror);
+mirror.position.set(-5.03,1.05,LZ+5); mirror.rotation.y = Math.PI/2; scene.add(mirror);
 mirror.camera.layers.enable(3);
 
 // ---------- Monkey avatar: "Sprout" ----------
@@ -1380,9 +1391,12 @@ function say(text, time=2.5){
   banner.tex.needsUpdate = true; banner.mesh.visible = true; match.banner = time;
 }
 function goToStart(){
-  const guest = net.spawnX > 0;
-  rig.rotation.set(0, guest ? Math.PI : 0, 0);
-  rig.position.set(0,0, guest ? -11 : 11); rig.updateMatrixWorld(true);
+  const guest = net.spawnX > 0, lobby = match.phase === 'lobby';
+  rig.rotation.set(0, guest && !lobby ? Math.PI : 0, 0);
+  if (lobby) rig.position.set(guest ? 1.5 : 0, 0, LZ+6);
+  else rig.position.set(0,0, guest ? -11 : 11);
+  rig.updateMatrixWorld(true);
+  const sky = lobby ? 0x8ec9f5 : 0x0b0f1a; scene.background.set(sky); scene.fog.color.set(sky);
   vel.set(0,0,0); history = []; wasPlanted = false; hands.forEach(h => h.fresh = true);
 }
 function tellFriend(msg){ net.friends.forEach(f => { if (f.conn?.open) f.conn.send({apex:msg}); }); }
@@ -1603,8 +1617,12 @@ function input(){
     const down = i => (pad.buttons[i]?.value ?? 0) > 0.55;
     const gripDown = down(1), trig = down(0), a = down(4), b = down(5);
 
-    if (state === 'menu'){
-      if (menuPlaced){
+    if (state === 'menu' && !panel.visible){
+      carryCamera(h, gripDown);
+      const tap = tabletHit(h); h.pointing = !!tap;
+      if (tap && trig && !h.prev.trig) tabletPress(tap, h);
+      if (b && !h.prev.b && h.source.handedness === 'left') togglePanel();
+      if (menuPlaced && !panel.visible && !tap){
         const q = h.ctrl.getWorldQuaternion(new THREE.Quaternion());
         caster.set(h.ctrl.getWorldPosition(V()), V(0,0,-1).applyQuaternion(q));
         const hit = caster.intersectObjects(buttons.map(x => x.mesh))[0];
@@ -1714,7 +1732,7 @@ renderer.setAnimationLoop(() => {
     input();
     let planted = 0;
     if (panel.visible) planted = 1;
-    else if (state === 'play' && !knocked) planted = moveWithHands(dt);
+    else if (!knocked) planted = moveWithHands(dt);
     else for (const h of hands){ h.pos.copy(handTarget(h)); h.planted = false; vel.x = vel.z = 0; }
     punches(dt);
     for (let i=0;i<3;i++) moveBody(dt/3, planted);
