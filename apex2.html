@@ -16,7 +16,7 @@
 </script>
 </head>
 <body>
-<div id="info"><b style="font-size:22px">APEX ROYALE - VERSION 3</b><br>
+<div id="info"><b style="font-size:22px">APEX ROYALE - VERSION 4</b><br>
 Press <b>ENTER VR</b>, then <b>START</b> to look around. Press <b>Y</b> and pick <b>PLAY 1v1</b> to fight. Touch crates to get guns, ammo and shields. Stay inside the storm. First to 3 rounds wins.<br>
 Hold <b>GRIP</b> by your side for your gun. <b>TRIGGER</b> shoots. <b>A/X</b> reloads. <b>Y</b> menu. No friend? You fight a bot.
 <div style="margin-top:8px"><b>1v1 a friend you know</b><br>
@@ -65,7 +65,7 @@ document.body.appendChild(VRButton.createButton(renderer));
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x0b0f1a);
 scene.fog = new THREE.Fog(0x0b0f1a, 30, 90);
-const camera = new THREE.PerspectiveCamera(75, innerWidth/innerHeight, 0.02, 100);
+const camera = new THREE.PerspectiveCamera(75, innerWidth/innerHeight, 0.02, 400);
 camera.position.set(0,1.6,0);
 const rig = new THREE.Group();
 rig.position.set(0,0,4);
@@ -116,16 +116,81 @@ for (const s of [-1,1]){
 block(0,1.5,0, 1.8,3,1.8, '#56606e');              // middle tower
 block(-3,0.6,0, 1,1.2,1, '#8a5a2b'); block(3,0.6,-3.5, 1,1.2,1, '#8a5a2b'); block(-3,0.6,3.5, 1,1.2,1, '#8a5a2b');
 
-// ---------- Spawn area (centre is at z = 60) ----------
-const LZ = 60;
-block(0,-0.5,LZ, 44,1,44, '#4f8a46', 0.3);                        // grass
-for (const s of [-1,1]){ block(s*22.5,2,LZ, 1,4,44, '#c9a46a'); block(0,2,LZ+s*22.5, 44,4,1, '#c9a46a'); }
+// ---------- Spawn valley ----------
+const LZ = 400;                       // far away from the war town
+block(0,-0.5,LZ, 90,1,90, '#4f8a46', 0.3);                        // grass
+for (const s of [-1,1]){ block(s*45.5,2,LZ, 1,4,90, '#7d7668'); block(0,2,LZ+s*45.5, 92,4,1, '#7d7668'); }
 for (const x of [-1,1]) for (const z of [-1,1]){
-  block(x*17,2.5,LZ+z*17, 3,5,3, '#8d6e63');                      // corner towers
-  block(x*13,0.1,LZ+z*13, 2,0.2,2, '#ff3d9a', 1, true);           // bounce pads
+  block(x*32,3,LZ+z*30, 4,6,4, '#8d6e63');                        // towers
+  block(x*24,0.1,LZ+z*20, 2.5,0.2,2.5, '#ff3d9a', 1, true);       // bounce pads
+  block(x*13,0.1,LZ+z*13, 2,0.2,2, '#ff3d9a', 1, true);
   block(x*10,0.5,LZ+z*4, 2,1,2, '#d9822b');
 }
 block(0,0.4,LZ-12, 7,0.8,4, '#5c7cab'); block(0,0.2,LZ-9.4, 4,0.4,1.2, '#5c7cab');    // stage
+
+// waterfall: a tall cliff with water pouring into a pool
+const rock = new THREE.MeshStandardMaterial({color:0x6b625a, roughness:1, flatShading:true});
+block(0,8,LZ-43, 14,16,4, '#6b625a');
+for (let i=0;i<22;i++){                                             // jagged rocks on both sides
+  const side = i%2 ? 1 : -1, r = 2 + (i*37%10)/4;
+  const m = new THREE.Mesh(new THREE.DodecahedronGeometry(r), rock);
+  m.position.set(side*(6.5 + (i*13%7)*0.8), 1 + (i*29%15), LZ-43.5); m.rotation.set(i, i*2, i*3); scene.add(m);
+}
+function waterTexture(){
+  const c = document.createElement('canvas'); c.width = 128; c.height = 256;
+  const g = c.getContext('2d'); g.fillStyle = '#3f9fe0'; g.fillRect(0,0,128,256);
+  for (let i=0;i<90;i++){
+    g.fillStyle = ['#8fd0f5','#d9f3ff','#ffffff','#2f86c8'][i%4];
+    g.fillRect((i*53)%124, (i*97)%256, 2+i%4, 18+(i*7)%40);
+  }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; return t;
+}
+const water = waterTexture(); water.repeat.set(2,2);
+const fall = new THREE.Mesh(new THREE.PlaneGeometry(7,16), new THREE.MeshBasicMaterial({map:water, transparent:true, opacity:0.92}));
+fall.position.set(0,8,LZ-40.9); scene.add(fall);
+const pool = new THREE.Mesh(new THREE.CircleGeometry(8,32), new THREE.MeshStandardMaterial({color:0x2f8fd0, roughness:0.2, metalness:0.3}));
+pool.rotation.x = -Math.PI/2; pool.position.set(0,0.02,LZ-37); scene.add(pool);
+const foam = new THREE.InstancedMesh(new THREE.SphereGeometry(0.35,8,6), new THREE.MeshBasicMaterial({color:0xeaf8ff, transparent:true, opacity:0.75}), 40);
+foam.frustumCulled = false; scene.add(foam);
+const dummy = new THREE.Object3D();
+function updateScenery(t){
+  water.offset.y = (t*0.7) % 1;                                     // water flows down
+  for (let i=0;i<40;i++){
+    const p = (t*0.9 + i*0.137) % 1;
+    dummy.position.set(((i*31)%40)/40*8-4 + Math.sin(i)*p, Math.sin(p*Math.PI)*1.3, LZ-40.4 + ((i*17)%10)*0.18 + p);
+    dummy.scale.setScalar(1.1-p*0.8); dummy.updateMatrix(); foam.setMatrixAt(i, dummy.matrix);
+  }
+  foam.instanceMatrix.needsUpdate = true;
+}
+updateScenery(0);
+
+// trees around the edges
+const TREES = 70;
+const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.25,0.35,2,7), new THREE.MeshStandardMaterial({color:0x6d4526}), TREES);
+const leaves = new THREE.InstancedMesh(new THREE.ConeGeometry(1.5,4,8), new THREE.MeshStandardMaterial({color:0x2e6b34, flatShading:true}), TREES);
+for (let i=0;i<TREES;i++){
+  const edge = i%4, along = -41 + ((i*47)%83), inward = 38 + (i*19%6);
+  let x = edge<2 ? along : (edge===2 ? inward : -inward), z = edge<2 ? (edge ? inward : -inward) : along;
+  if (z < -28 && Math.abs(x) < 15) x += x < 0 ? -16 : 16;           // keep the waterfall clear
+  const k = 0.8 + (i*13%10)/14;
+  dummy.scale.setScalar(k);
+  dummy.position.set(x, k, LZ+z); dummy.updateMatrix(); trunks.setMatrixAt(i, dummy.matrix);
+  dummy.position.set(x, 3.6*k, LZ+z); dummy.updateMatrix(); leaves.setMatrixAt(i, dummy.matrix);
+}
+scene.add(trunks, leaves);
+
+// snowy mountains all around
+const stone = new THREE.MeshStandardMaterial({color:0x6f7b93, roughness:1, flatShading:true});
+const snow  = new THREE.MeshStandardMaterial({color:0xf4f8ff, roughness:0.9, flatShading:true});
+for (let i=0;i<26;i++){
+  const a = i/26*Math.PI*2, far = 95 + (i%3)*22, h = 34 + (i*23%9)*4, r = 24 + (i*11%5)*3;
+  const peak = new THREE.Mesh(new THREE.ConeGeometry(r,h,9), stone);
+  const cap = new THREE.Mesh(new THREE.ConeGeometry(r*0.34,h*0.34,9), snow);
+  peak.position.set(Math.sin(a)*far, h/2-2, LZ+Math.cos(a)*far); peak.rotation.y = i;
+  cap.position.set(peak.position.x, h-2-h*0.17+0.3, peak.position.z); cap.rotation.y = i;
+  scene.add(peak, cap);
+}
 
 // Push a sphere out of one box. Returns the surface normal, or null.
 const _c = V();
@@ -705,7 +770,7 @@ addButton('START',  0.50,0.12,  0,  -0.11);
 function drawMenu(){
   title.g.fillStyle = '#10131f'; title.g.fillRect(0,0,620,100);
   title.g.fillStyle = '#ffd54a'; title.g.textAlign = 'center'; title.g.font = 'bold 44px sans-serif';
-  title.g.fillText(menuTitle, 310, 65); title.g.font = 'bold 22px sans-serif'; title.g.fillText('v3', 590, 85); title.tex.needsUpdate = true;
+  title.g.fillText(menuTitle, 310, 65); title.g.font = 'bold 22px sans-serif'; title.g.fillText('v4', 590, 85); title.tex.needsUpdate = true;
   for (const b of buttons){
     const g = b.g, on = b.id === picked;
     g.fillStyle = b.id==='START' ? '#1f9d46' : on ? '#ffd54a' : '#2b3247';
@@ -860,7 +925,7 @@ function turn(angle){
 const camCanvas = document.createElement('canvas');
 const camRenderer = new THREE.WebGLRenderer({canvas:camCanvas, antialias:false, preserveDrawingBuffer:true});
 camRenderer.setPixelRatio(1); camRenderer.setSize(640,360,false);
-const lens = new THREE.PerspectiveCamera(80, 16/9, 0.08, 100);
+const lens = new THREE.PerspectiveCamera(80, 16/9, 0.08, 400);
 scene.add(lens);
 
 const cam = new THREE.Group(); cam.visible = false; scene.add(cam);
@@ -1434,6 +1499,7 @@ function goToStart(){
   else rig.position.set(0,0, guest ? -11 : 11);
   rig.updateMatrixWorld(true);
   const sky = lobby ? 0x8ec9f5 : 0x0b0f1a; scene.background.set(sky); scene.fog.color.set(sky);
+  scene.fog.near = lobby ? 70 : 30; scene.fog.far = lobby ? 300 : 90;
   vel.set(0,0,0); history = []; wasPlanted = false; hands.forEach(h => h.fresh = true);
 }
 function tellFriend(msg){ net.friends.forEach(f => { if (f.conn?.open) f.conn.send({apex:msg}); }); }
@@ -1789,6 +1855,7 @@ renderer.setAnimationLoop(() => {
   } else rig.updateMatrixWorld(true);
 
   if ((match.banner -= dt) <= 0) banner.mesh.visible = false;
+  updateScenery(performance.now()/1000);
   updateVisuals(dt);
   updateAvatar(dt);
   if (renderer.xr.isPresenting) updateCamera(dt);
