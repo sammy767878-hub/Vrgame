@@ -16,7 +16,7 @@
 </script>
 </head>
 <body>
-<div id="info"><b style="font-size:22px">APEX ROYALE - VERSION 5</b><br>
+<div id="info"><b style="font-size:22px">APEX ROYALE - VERSION 6</b><br>
 Press <b>ENTER VR</b>, then <b>START</b> to look around. Press <b>Y</b> and pick <b>PLAY 1v1</b> to fight. Touch crates to get guns, ammo and shields. Stay inside the storm. First to 3 rounds wins.<br>
 Hold <b>GRIP</b> by your side for your gun. <b>TRIGGER</b> shoots. <b>A/X</b> reloads. <b>Y</b> menu. No friend? You fight a bot.
 <div style="margin-top:8px"><b>1v1 a friend you know</b><br>
@@ -547,7 +547,7 @@ function drawHud(){
   g.fillText('HP ' + Math.max(0,hp) + (match.armor ? '  +' + match.armor : ''), 256, 48);
   const guest = net.spawnX > 0, mine = guest ? match.b : match.a, theirs = guest ? match.a : match.b;
   g.font = '28px sans-serif';
-  g.fillText('YOU ' + mine + ' - ' + theirs + (net.friends.size ? ' FRIEND' : ' BOT') + '    ' + (match.hasGun ? W.ammo + ' / ' + match.reserve : 'NO GUN'), 256, 108);
+  g.fillText(['plane','drop','island'].includes(match.phase) ? 'ISLAND    ' + (match.hasGun ? W.ammo + ' / ' + match.reserve : 'NO GUN') : 'YOU ' + mine + ' - ' + theirs + (net.friends.size ? ' FRIEND' : ' BOT') + '    ' + (match.hasGun ? W.ammo + ' / ' + match.reserve : 'NO GUN'), 256, 108);
   hud.tex.needsUpdate = true;
 }
 const hurtMat = new THREE.MeshBasicMaterial({color:0xff0000, transparent:true, opacity:0, side:THREE.BackSide, depthTest:false, depthWrite:false});
@@ -584,7 +584,9 @@ function makeEnemy(x,z){
   warn.visible = false;
   g.position.set(x,0,z); scene.add(g);
   g.rotation.order = 'YXZ';
-  return {mesh:g, warn, hp:100, down:0, dead:0, cool:2+Math.random()*2, aim:0, side:Math.random()<0.5?-1:1};
+  const head = new THREE.Group(); head.position.y = 1.5;
+  g.children.filter(c => c.position.y > 1.5).forEach(c => { c.position.y -= 1.5; head.add(c); }); g.add(head);
+  return {head, mid:V(0,1.15,0), face:V(0,1.6,0), mesh:g, warn, hp:100, down:0, dead:0, cool:2+Math.random()*2, aim:0, side:Math.random()<0.5?-1:1};
 }
 
 const SPAWNS = [[-7,-7],[0,-7.8],[7,-7],[-7.5,0],[7.5,-1],[-2,-7.8],[3,-7.8]];
@@ -614,9 +616,7 @@ function updateEnemies(dt){
   for (let i=enemies.length-1;i>=0;i--){
     const e = enemies[i], p = e.mesh.position;
     if (e.dead > 0){
-      e.dead -= dt;
-      e.mesh.rotation.x = Math.max(-Math.PI/2, e.mesh.rotation.x - dt*5);
-      if (e.dead <= 0){ scene.remove(e.mesh); enemies.splice(i,1); }
+      if (!e.grabbed) e.mesh.rotation.x = Math.max(-Math.PI/2, e.mesh.rotation.x - dt*5);
       continue;
     }
     if (e.down > 0){
@@ -661,6 +661,7 @@ function updateEnemies(dt){
 }
 
 function clearFight(){
+  clearLoose();
   enemies.forEach(e => scene.remove(e.mesh)); enemies.length = 0;
   for (const list of [bullets, foeShots]){ list.forEach(b => scene.remove(b.mesh)); list.length = 0; }
 }
@@ -695,7 +696,7 @@ function updateBullets(dt){
   for (let i=bullets.length-1;i>=0;i--){
     const b = bullets[i];
     const step = 45*dt, ray = new THREE.Ray(b.pos, b.dir), q = V();
-    let dist = step, wall = null, foe = null, headshot = false;
+    let dist = step, wall = null, foe = null, headshot = false, npcHit = null;
     for (const s of solids){
       if (ray.intersectBox(s.box, q) && q.distanceTo(b.pos) < dist){ dist = q.distanceTo(b.pos); wall = {s, p:q.clone()}; }
     }
@@ -723,9 +724,21 @@ function updateBullets(dt){
         scene.remove(b.mesh); bullets.splice(i,1); continue;
       }
     }
+    if (npc && !npc.dead){
+      for (const [local,r,isHead] of [[npc.face,0.22,true],[npc.mid,0.4,false]]){
+        const c = npc.mesh.localToWorld(local.clone());
+        if (ray.intersectSphere(new THREE.Sphere(c,r), q) && q.distanceTo(b.pos) < dist){ dist = q.distanceTo(b.pos); foe = null; wall = null; npcHit = {p:q.clone(), isHead}; }
+      }
+      if (npcHit){
+        splat(npcHit.p, npcHit.isHead ? 14 : 8); tone(700,0.08,0.15,'triangle');
+        npc.hp -= b.damage * (npcHit.isHead ? 3 : 1);
+        if (npc.hp <= 0){ npc.dead = 1; say('KNOCKED OUT - HOLD GRIP TO MOVE', 3); }
+        scene.remove(b.mesh); bullets.splice(i,1); continue;
+      }
+    }
     if (foe){
       foe.e.hp -= b.damage * (headshot ? 3 : 1);
-      sparks(foe.p, V(), headshot ? 16 : 6, foeMat); tone(headshot?1500:700,0.08,0.15,'triangle');
+      splat(foe.p, headshot ? 14 : 8); tone(headshot?1500:700,0.08,0.15,'triangle');
       if (foe.e.hp <= 0){
         foe.e.dead = 1; foe.e.warn.visible = false;
         decide('host');
@@ -805,7 +818,7 @@ addButton('START',  0.50,0.12,  0,  -0.11);
 function drawMenu(){
   title.g.fillStyle = '#10131f'; title.g.fillRect(0,0,620,100);
   title.g.fillStyle = '#ffd54a'; title.g.textAlign = 'center'; title.g.font = 'bold 44px sans-serif';
-  title.g.fillText(menuTitle, 310, 65); title.g.font = 'bold 22px sans-serif'; title.g.fillText('v5', 590, 85); title.tex.needsUpdate = true;
+  title.g.fillText(menuTitle, 310, 65); title.g.font = 'bold 22px sans-serif'; title.g.fillText('v6', 590, 85); title.tex.needsUpdate = true;
   for (const b of buttons){
     const g = b.g, on = b.id === picked;
     g.fillStyle = b.id==='START' ? '#1f9d46' : on ? '#ffd54a' : '#2b3247';
@@ -824,7 +837,7 @@ function drawMenu(){
 }
 function openMenu(text){
   match.phase = 'lobby'; match.ready = false; closePanel(); state = 'menu'; menuTitle = text; menuWait = 1.0; menuPlaced = false; menu.visible = false;
-  clearFight(); clearCrates(); storm.visible = false; hands.forEach(h => { h.holding = false; h.planted = false; h.fresh = true; });
+  clearFight(); clearCrates(); storm.visible = false; plane.visible = false; hands.forEach(h => { h.holding = false; h.planted = false; h.fresh = true; });
   goToStart(); hp = 100; knocked = 0;
   hud.mesh.visible = false; vel.set(0,0,0); history = []; wasPlanted = false; drawMenu();
 }
@@ -1589,12 +1602,12 @@ function decide(winner){
   tellFriend({result}); showResult(result);
 }
 function showResult(r){
-  Object.assign(match, {a:r.a, b:r.b, phase:'over', next:3.5});
+  Object.assign(match, {a:r.a, b:r.b, phase:'over', next:7, done:''});
   const won = (r.winner === 'guest') === (net.spawnX > 0);
   drawHud();
   if (Math.max(r.a, r.b) >= 3){
     if (won) earn(50);
-    openMenu(won ? 'YOU WIN THE MATCH!' : 'YOU LOST THE MATCH');
+    match.done = won ? 'YOU WIN THE MATCH!' : 'YOU LOST THE MATCH'; say(match.done, 6);
   } else say(won ? 'YOU WIN THE ROUND' : 'YOU LOST THE ROUND', 3);
 }
 function onApex(m){
@@ -1611,6 +1624,7 @@ function onApex(m){
 }
 function apexTick(dt){
   if (state !== 'play') return;
+  if (match.phase === 'over' && match.done){ match.next -= dt; if (match.next <= 0) openMenu(match.done); return; }
   if (match.phase === 'over' && net.spawnX === 0){ match.next -= dt; if (match.next <= 0) nextRound(); return; }
   if (match.phase !== 'fight') return;
   match.time += dt;
@@ -1632,6 +1646,225 @@ function apexTick(dt){
   }
 }
 
+// ---------- Portal, drop plane and island ----------
+const IZ = -400;                                   // the island is far from everything else
+function label(text, w, h, bg, size){
+  const c = canvasPanel(w,h,Math.round(w*220),Math.round(h*220)), g = c.g, W0 = g.canvas.width, H0 = g.canvas.height;
+  g.fillStyle = bg; g.fillRect(0,0,W0,H0); g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.font = 'bold ' + size + 'px sans-serif'; g.fillText(text, W0/2, H0/2); c.tex.needsUpdate = true; return c.mesh;
+}
+const glow = (color, opacity=1) => new THREE.MeshBasicMaterial({color, transparent:opacity<1, opacity, side:THREE.DoubleSide});
+const paint = color => new THREE.MeshStandardMaterial({color, roughness:0.7, side:THREE.DoubleSide});
+
+// portal in spawn
+const PORTAL = V(7,0,LZ);
+const portal = new THREE.Group(); portal.position.copy(PORTAL); scene.add(portal);
+part(portal, new THREE.TorusGeometry(1.25,0.14,12,48), glow(0xff7a2f), 0,1.35,0);
+const swirl = new THREE.Group(); swirl.position.y = 1.35; portal.add(swirl);
+part(swirl, new THREE.CircleGeometry(1.15,40), glow(0x7b2cbf,0.75), 0,0,0);
+for (let i=0;i<5;i++) part(swirl, new THREE.TorusGeometry(0.2+i*0.21,0.025,6,32,4), glow(i%2?0xd9b3ff:0xff9d5c), 0,0,0.02, 0,0,i*1.3);
+const portalSign = label('APEX ROYALE', 2.6, 0.55, '#4b2a7b', 70); portalSign.position.set(0,3.0,0); portal.add(portalSign);
+
+// little island
+block(0,-1,IZ, 30,2,30, '#57964a', 0.3);
+block(0,0.1,IZ+15, 30,0.2,1.5, '#d9c38a'); block(0,0.1,IZ-15, 30,0.2,1.5, '#d9c38a');
+block(-6,0.6,IZ-4, 2,1.2,2, '#8a5a2b'); block(7,0.9,IZ+5, 1.8,1.8,1.8, '#7a7f8c'); block(5,0.5,IZ-7, 3,1,0.8, '#8a5a2b');
+const sea = part(scene, new THREE.CircleGeometry(200,48), new THREE.MeshStandardMaterial({color:0x2488c8, roughness:0.25, metalness:0.3}), 0,-1.6,IZ, -Math.PI/2);
+for (const [x,z] of [[-12,-11],[12,-9],[-11,10],[11,12],[-13,1]]){        // palm trees
+  part(scene, cyl(0.2,4,8), paint(0x8a6a3a), x,2,IZ+z);
+  for (let i=0;i<6;i++){ const a = i*Math.PI/3; const l = part(scene, new THREE.SphereGeometry(1,10,6), paint(0x2f8f3a), x+Math.sin(a)*1.1, 3.9, IZ+z+Math.cos(a)*1.1, 0,a,0); l.scale.set(0.35,0.08,1.3); }
+}
+
+// the drop plane (nose points +z, you look out of the open back)
+const plane = new THREE.Group(); scene.add(plane);
+const orange = paint(0xf07828), purple = paint(0x52308c), creamP = paint(0xf6eed6), goldP = paint(0xffc432), darkP = paint(0x1e202c);
+part(plane, new THREE.CylinderGeometry(2,2,9,28,1,true), orange, 0,1.1,0, Math.PI/2);
+part(plane, new THREE.SphereGeometry(2,28,16), orange, 0,1.1,4.5);
+part(plane, box(3,0.15,9,0.05), creamP, 0,-0.05,0);
+part(plane, box(0.9,0.5,0.1,0.04), glow(0x5ac0ee), 0,2.0,4.4);
+for (const sx of [-1,1]){
+  for (let i=0;i<4;i++) part(plane, new THREE.CircleGeometry(0.35,20), glow(0x8fd8ff), sx*1.97,1.5,2.4-i*1.6, 0,sx*-Math.PI/2,0);
+  part(plane, box(0.08,0.15,8.6,0.03), goldP, sx*1.99,0.8,0);
+  part(plane, box(3.2,0.12,1.2,0.04), purple, sx*3,2.4,-5.2);
+}
+part(plane, box(17,0.3,2.4,0.12), purple, 0,3.25,0.5);
+part(plane, box(0.25,2.4,1.4,0.1), purple, 0,3.9,-5.3); part(plane, box(0.3,0.4,1.45,0.1), goldP, 0,4.7,-5.3);
+const props = [];
+for (const x of [-6.3,-3.8,3.8,6.3]){
+  part(plane, cyl(0.45,1.8,16), purple, x,2.9,1.3, Math.PI/2);
+  const p = new THREE.Group(); p.position.set(x,2.9,2.35); plane.add(p); props.push(p);
+  for (let i=0;i<3;i++) part(p, box(0.14,2.4,0.05,0.02), darkP, 0,0,0, 0,0,i*Math.PI/3);
+  part(p, new THREE.SphereGeometry(0.22,12,8), goldP, 0,0,0.1);
+}
+part(plane, box(2.4,0.1,1.8,0.04), paint(0x969eac), 0,-0.45,-5.3, -0.45,0,0);       // ramp
+const exitSign = label('PRESS A TO JUMP', 1.8, 0.35, '#c62828', 36); exitSign.position.set(0,2.35,-4.4); plane.add(exitSign);
+plane.visible = false;
+
+// standing gorilla (does not move)
+let npc = null;
+function makeNpc(){
+  if (npc) scene.remove(npc.mesh);
+  const g = new THREE.Group(), y = -0.36;
+  const torso = sculpt(GORILLA.torso); torso.position.y = y; g.add(torso);
+  const head = new THREE.Group(); head.position.y = 1.28+y; g.add(head);
+  const skull = sculpt(GORILLA.head); skull.position.y = -1.28; head.add(skull);
+  for (const sx of [-1,1]){
+    ball(head, amber, 1, sx*0.062,0.155,0.268, 0.030,0.022,0.016);
+    ball(head, black, 1, sx*0.062,0.155,0.284, 0.011,0.015,0.006);
+    ball(head, black, 1, sx*0.033,0.078,0.338, 0.024,0.017,0.012);
+    const shoulder = V(sx*0.38,1.10+y,0), fist = V(sx*0.52,0.13,0.2);
+    const arm = part(g, cyl(0.11,1,14), fur, 0,0,0); stretch(arm, shoulder, fist);
+    part(g, cyl(0.125,0.14,14), wrap, sx*0.515,0.3,0.18);
+    ball(g, hide, 0.13, fist.x,fist.y,fist.z);
+  }
+  g.position.set(0,0,IZ-2); g.rotation.order = 'YXZ'; scene.add(g);
+  npc = {mesh:g, head, mid:V(0,0.65,0), face:V(0,1.07,0.1), hp:100, dead:0};
+}
+
+// cartoon blood, and bodies you can carry once they are out
+const bloodMat = new THREE.MeshBasicMaterial({color:0xc4101c});
+const splats = [], loose = [];
+function splat(p, n){
+  sparks(p, V(), n, bloodMat);
+  if (p.y < 3){
+    const m = new THREE.Mesh(new THREE.CircleGeometry(0.06+Math.random()*0.08,12), bloodMat);
+    m.rotation.x = -Math.PI/2; m.position.set(p.x+Math.random()*0.5-0.25, 0.012+splats.length*0.0001, p.z+Math.random()*0.5-0.25);
+    scene.add(m); splats.push(m); if (splats.length > 30) scene.remove(splats.shift());
+  }
+}
+function clearLoose(){
+  loose.forEach(o => scene.remove(o.obj)); loose.length = 0;
+  splats.forEach(m => scene.remove(m)); splats.length = 0;
+  if (typeof hands !== 'undefined') hands.forEach(h => h.drag = null);
+}
+function grabBodies(h, gripDown){
+  const q = h.ctrl.getWorldQuaternion(new THREE.Quaternion()), inv = q.clone().invert();
+  const hold = (obj, extra) => Object.assign({obj, offset:obj.position.clone().sub(h.pos).applyQuaternion(inv), turn:inv.clone().multiply(obj.quaternion)}, extra);
+  if (gripDown && !h.prev.grip && !h.holding && !h.carry){
+    const down = [...enemies.filter(e => e.dead > 0), ...(npc && npc.dead ? [npc] : [])];
+    for (const o of loose){ if (h.pos.distanceTo(o.obj.position) < 0.35){ h.drag = hold(o.obj, {item:o}); break; } }
+    for (const bod of down){
+      if (h.drag) break;
+      bod.mesh.updateMatrixWorld(true);
+      if (bod.head && h.pos.distanceTo(bod.mesh.localToWorld(bod.face.clone())) < 0.35) h.drag = {pull:bod, from:h.pos.clone()};
+      else if (h.pos.distanceTo(bod.mesh.localToWorld(bod.mid.clone())) < 0.55){ bod.grabbed = true; h.drag = hold(bod.mesh, {bod}); }
+    }
+    if (h.drag) pulse(h,0.5,40);
+  }
+  if (!gripDown && h.drag){ if (h.drag.item) h.drag.item.speed = 0; h.drag = null; }
+  const d = h.drag; if (!d) return;
+  if (d.pull){                                     // pull the head away and it pops off like a toy
+    if (h.pos.distanceTo(d.from) < 0.3) return;
+    const head = d.pull.head; d.pull.head = null;
+    scene.attach(head);
+    const item = {obj:head, speed:0}; loose.push(item);
+    head.position.copy(h.pos); h.drag = hold(head, {item});
+    tone(420,0.15,0.4,'square'); burst(1200,0.4); sparks(h.pos, V(0,1,0), 10); pulse(h,1,90);
+    return;
+  }
+  d.obj.position.copy(d.offset).applyQuaternion(q).add(h.pos);
+  d.obj.quaternion.copy(q).multiply(d.turn);
+}
+function dropBodies(dt){                           // anything you let go of falls
+  const held = o => hands.some(h => h.drag?.obj === o);
+  for (const o of loose){
+    if (held(o.obj) || o.obj.position.y <= 0.16) continue;
+    o.speed += 9*dt; o.obj.position.y = Math.max(0.16, o.obj.position.y - o.speed*dt);
+  }
+  for (const bod of [...enemies, ...(npc ? [npc] : [])]){
+    if (!bod.dead || held(bod.mesh)) continue;
+    if (bod === npc && !bod.grabbed) bod.mesh.rotation.x = Math.max(-Math.PI/2, bod.mesh.rotation.x - dt*5);
+    bod.mesh.updateMatrixWorld(true);
+    const height = bod.mesh.localToWorld(bod.mid.clone()).y;
+    bod.mesh.position.y -= THREE.MathUtils.clamp(height-0.28, -5*dt, 5*dt);
+  }
+}
+
+// chest you unlock by holding your hand on it
+const chest = new THREE.Group(); chest.position.set(3,0,IZ+2); scene.add(chest);
+const chestWood = paint(0x9a5f26);
+part(chest, box(0.8,0.4,0.5,0.03), chestWood, 0,0.2,0);
+const lid = new THREE.Group(); lid.position.set(0,0.4,-0.25); chest.add(lid);
+part(lid, box(0.82,0.14,0.52,0.05), chestWood, 0,0.07,0.25); part(lid, box(0.84,0.04,0.1,0.01), goldP, 0,0.14,0.25);
+const PAD = V(0,0.24,0.262);
+part(chest, new THREE.CircleGeometry(0.11,32), glow(0x10131f), PAD.x,PAD.y,PAD.z);
+const hint = label('HAND HERE', 1.2, 0.3, '#10131f', 40); hint.scale.setScalar(0.4); hint.position.set(0,0.72,0.27); chest.add(hint);
+const ring = new THREE.Mesh(new THREE.RingGeometry(0.125,0.15,48,1,Math.PI/2,0.001), glow(0xffffff));
+ring.position.set(PAD.x,PAD.y,PAD.z+0.003); chest.add(ring);
+let scan = 0, opened = false, shown = -1;
+function setRing(p){
+  if (Math.abs(p-shown) < 0.015 && p !== 0 && p !== 1) return;
+  shown = p; ring.visible = p > 0;
+  ring.geometry.dispose();
+  ring.geometry = new THREE.RingGeometry(0.125,0.15,48,1,Math.PI/2,-Math.max(0.001,p)*Math.PI*2);
+}
+function chestTick(dt){
+  lid.rotation.x += ((opened ? -1.9 : 0) - lid.rotation.x) * Math.min(1, dt*8);
+  if (opened) return;
+  chest.updateMatrixWorld(true);
+  const pad = chest.localToWorld(PAD.clone());
+  const h = hands.find(x => x.source && !x.holding && x.pos.distanceTo(pad) < 0.2);
+  scan = h ? Math.min(1, scan + dt/2) : 0;
+  setRing(scan);
+  if (h) pulse(h, 0.1+scan*0.4, 30);
+  if (scan >= 1){
+    opened = true; setRing(0); hint.visible = false;
+    takeLoot(['PISTOL','SMG','AR'][Math.floor(Math.random()*3)], h);
+  }
+}
+
+function resetIsland(){
+  clearFight(); makeNpc();
+  scan = 0; opened = false; setRing(0); hint.visible = true; lid.rotation.x = 0;
+}
+function enterIsland(){
+  closePanel(); resetIsland();
+  Object.assign(match, {phase:'plane', hasGun:false, reserve:0, armor:0, time:0});
+  state = 'play'; hp = 100; knocked = 0; menu.visible = false; hud.mesh.visible = true; storm.visible = false;
+  hands.forEach(h => { h.holding = false; h.carry = null; h.fresh = true; });
+  plane.visible = true; plane.position.set(0,35,IZ-30);
+  rig.rotation.set(0,0,0); rig.position.set(0,35,IZ-33); rig.updateMatrixWorld(true);
+  vel.set(0,0,0); history = []; wasPlanted = false;
+  say('PRESS A TO JUMP', 4); tone(500,0.5,0.25,'triangle'); drawHud();
+}
+function flight(dt){
+  if (match.phase === 'plane'){
+    match.time += dt;
+    const move = 4*dt; plane.position.z += move; rig.position.z += move;
+    const press = hands.some(h => h.prev.a && match.time > 1);
+    if (press || match.time > 14){
+      match.phase = 'drop'; rig.position.z = plane.position.z - 7; say('GLIDE DOWN - LEFT STICK STEERS', 3); burst(900,0.6);
+    }
+  } else {
+    plane.position.z += 4*dt;
+    if (plane.position.z > IZ+120) plane.visible = false;
+    const pad = hands.find(h => h.source?.handedness === 'left')?.source.gamepad;
+    const sx = pad?.axes[2] ?? 0, sy = pad?.axes[3] ?? 0;
+    const yaw = new THREE.Euler().setFromQuaternion(camera.getWorldQuaternion(new THREE.Quaternion()),'YXZ').y;
+    const move = V(sx,0,sy).applyAxisAngle(V(0,1,0), yaw).multiplyScalar(8);
+    // it always steers you back over the island so you cannot miss it
+    move.x += THREE.MathUtils.clamp(-rig.position.x*0.4, -5, 5);
+    move.z += THREE.MathUtils.clamp((IZ+8-rig.position.z)*0.4, -6, 6);
+    rig.position.addScaledVector(move, dt);
+    rig.position.y -= 6*dt;
+    if (rig.position.y <= 0){
+      rig.position.y = 0; match.phase = 'island'; vel.set(0,0,0); hands.forEach(h => h.fresh = true);
+      burst(300,0.5); hands.forEach(h => pulse(h,0.8,120)); say('FIND THE CHEST', 3); drawHud();
+    }
+  }
+  rig.updateMatrixWorld(true);
+}
+function worldTick(dt){
+  swirl.rotation.z -= dt*2;
+  if (plane.visible) props.forEach(p => p.rotation.z += dt*25);
+  dropBodies(dt);
+  if (match.phase === 'island') chestTick(dt);
+  if (state === 'menu' && !panel.visible){
+    const head = headWorld();
+    if (Math.hypot(head.x-PORTAL.x, head.z-PORTAL.z) < 0.9) enterIsland();
+  }
+}
+
 // ---------- Item menu (Y button) ----------
 const panel = new THREE.Group(); panel.visible = false; scene.add(panel);
 const items = [];
@@ -1642,7 +1875,7 @@ function item(pg, id, x, y, w=0.36, h=0.11){
   panel.add(c.mesh); items.push(c);
 }
 [['MIC',0.195],['CAMERA',0.065],['CLOSE',-0.065],['STOP RECORDING',-0.195],['ADMIN',0.325]].forEach(([id,y]) => item('main',id,0,y));
-item('main','PLAY 1v1',0.38,0.195); item('main','WARDROBE',0.38,0.065); item('main','CODES',0.38,-0.065);
+item('main','PLAY 1v1',0.38,0.195); item('main','LEAVE ISLAND',0.38,0.325); item('main','WARDROBE',0.38,0.065); item('main','CODES',0.38,-0.065);
 [['PUNCH',0.195],['SHOOT',0.065],['FREEZE',-0.065],['BACK',-0.195]].forEach(([id,y]) => item('admin',id,0,y));
 ['TOPHAT','SANTA','CROWN','SHADES','PURPLE','ORANGE','WINGS','BADGE'].forEach((id,i) => item('wear', id, i%2 ? 0.19 : -0.19, 0.195-Math.floor(i/2)*0.13));
 item('wear','BACK',0,-0.325);
@@ -1666,7 +1899,7 @@ function describe(id){
 function drawItems(){
   for (const b of items){
     const {id, page:pg} = b.mesh.userData, g = b.g, W0 = g.canvas.width, H0 = g.canvas.height;
-    b.mesh.visible = pg === page && (id !== 'STOP RECORDING' || !!recorder) && id !== 'ADMIN' && (id !== 'PLAY 1v1' || state === 'menu');
+    b.mesh.visible = pg === page && (id !== 'STOP RECORDING' || !!recorder) && id !== 'ADMIN' && (id !== 'PLAY 1v1' || state === 'menu') && (id !== 'LEAVE ISLAND' || ['plane','drop','island'].includes(match.phase));
     if (!b.mesh.visible) continue;
     let text = id, under = '', color = '#2b3247';
     if (pg === 'wear' && id !== 'BACK'){ text = NAMES[id]; under = describe(id); if (wearing(id)) color = '#1f9d46'; }
@@ -1730,6 +1963,7 @@ function useItem(id, h){
     else if (typed.length < 6) typed += id;
     return drawItems();
   }
+  if (id === 'LEAVE ISLAND'){ togglePanel(); return openMenu('APEX ROYALE'); }
   if (id === 'PLAY 1v1'){ togglePanel(); return playMatch(); }
   if (id === 'CAMERA'){
     cam.visible = !cam.visible; camFresh = true; uiText = '';
@@ -1782,7 +2016,8 @@ function input(){
       if (tap && tap.distance > 1.5) tap = null;
       h.pointing = !!tap;
       if (tap && trig && !h.prev.trig) tabletPress(tap, h);
-      if (match.hasGun && !h.carry && gripDown && !h.prev.grip && !hands.some(o => o.holding)){
+      grabBodies(h, gripDown);
+      if (match.hasGun && !h.drag && !h.carry && gripDown && !h.prev.grip && !hands.some(o => o.holding)){
         if (h.pos.distanceTo(gun.position) < 0.35){ h.holding = true; holsterSide = h.side; pulse(h,0.6,50); tone(320,0.06,0.2); }
       }
       if (!gripDown && h.holding){ h.holding = false; pulse(h,0.2,20); }
@@ -1870,14 +2105,20 @@ renderer.setAnimationLoop(() => {
     renderer.xr.updateCamera(camera);
     rig.updateMatrixWorld(true);
     input();
+    if (match.phase === 'plane' || match.phase === 'drop'){
+      flight(dt);
+      for (const h of hands){ h.pos.copy(handTarget(h)); h.planted = false; }
+    } else {
     let planted = 0;
     if (panel.visible) planted = 1;
     else if (!knocked) planted = moveWithHands(dt);
     else for (const h of hands){ h.pos.copy(handTarget(h)); h.planted = false; vel.x = vel.z = 0; }
     punches(dt);
     for (let i=0;i<3;i++) moveBody(dt/3, planted);
-    if (rig.position.y < -8 || rig.position.y > 12){ goToStart(); vel.set(0,0,0); hands.forEach(h => h.fresh = true); }
+    if (rig.position.y < (match.phase === 'island' ? -1.2 : -8) || rig.position.y > 12){ if (match.phase === 'island'){ rig.position.set(0,0,IZ+8); vel.set(0,0,0); hands.forEach(h => h.fresh = true); } else goToStart(); vel.set(0,0,0); hands.forEach(h => h.fresh = true); }
 
+    }
+    worldTick(dt);
     if (state === 'menu'){
       menuWait -= dt;
       if (!menuPlaced && menuWait <= 0) placeMenu();
