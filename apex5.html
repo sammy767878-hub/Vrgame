@@ -16,7 +16,7 @@
 </script>
 </head>
 <body>
-<div id="info"><b style="font-size:22px">APEX ROYALE - VERSION 11</b><br>
+<div id="info"><b style="font-size:22px">APEX ROYALE - VERSION 12</b><br>
 Press <b>ENTER VR</b>, then <b>START</b> to look around. Press <b>Y</b> and pick <b>PLAY 1v1</b> to fight. Touch crates to get guns, ammo and shields. Stay inside the storm. First to 3 rounds wins.<br>
 Hold <b>GRIP</b> by your side for your gun. <b>TRIGGER</b> shoots. <b>A/X</b> reloads. <b>Y</b> menu. No friend? You fight a bot.
 <div style="margin-top:8px"><b>1v1 a friend you know</b><br>
@@ -59,6 +59,8 @@ renderer.setPixelRatio(window.devicePixelRatio);
 renderer.setSize(innerWidth, innerHeight);
 renderer.xr.enabled = true;
 renderer.xr.setReferenceSpaceType('local-floor');
+renderer.xr.setFramebufferScaleFactor(0.85);
+renderer.xr.setFoveation(1);
 document.body.appendChild(renderer.domElement);
 document.body.appendChild(VRButton.createButton(renderer));
 
@@ -587,6 +589,7 @@ function makeEnemy(x,z){
   g.rotation.order = 'YXZ';
   const head = new THREE.Group(); head.position.y = 1.5;
   g.children.filter(c => c.position.y > 1.5).forEach(c => { c.position.y -= 1.5; head.add(c); }); g.add(head);
+  bake(g);
   return {head, mid:V(0,1.15,0), face:V(0,1.6,0), mesh:g, warn, hp:100, down:0, dead:0, cool:2+Math.random()*2, aim:0, side:Math.random()<0.5?-1:1};
 }
 
@@ -826,7 +829,7 @@ addButton('START',  0.50,0.12,  0,  -0.11);
 function drawMenu(){
   title.g.fillStyle = '#10131f'; title.g.fillRect(0,0,620,100);
   title.g.fillStyle = '#ffd54a'; title.g.textAlign = 'center'; title.g.font = 'bold 44px sans-serif';
-  title.g.fillText(menuTitle, 310, 65); title.g.font = 'bold 22px sans-serif'; title.g.fillText('v11', 590, 85); title.tex.needsUpdate = true;
+  title.g.fillText(menuTitle, 310, 65); title.g.font = 'bold 22px sans-serif'; title.g.fillText('v12', 590, 85); title.tex.needsUpdate = true;
   for (const b of buttons){
     const g = b.g, on = b.id === picked;
     g.fillStyle = b.id==='START' ? '#1f9d46' : on ? '#ffd54a' : '#2b3247';
@@ -1798,8 +1801,8 @@ const flake = new THREE.PlaneGeometry(0.035,0.055), starShape = new THREE.Shape(
 for (let i=0;i<10;i++){ const a = i*Math.PI/5, r = i%2 ? 0.025 : 0.065; starShape[i?'lineTo':'moveTo'](Math.sin(a)*r, Math.cos(a)*r); }
 const starGeo = new THREE.ShapeGeometry(starShape);
 function party(p){
-  for (let i=0;i<130;i++){
-    const star = i < 20;
+  for (let i=0;i<60;i++){
+    const star = i < 10;
     const m = new THREE.Mesh(star ? starGeo : flake, partyMats[star ? 0 : i%partyMats.length]);
     m.position.copy(p); m.rotation.set(Math.random()*6, Math.random()*6, Math.random()*6);
     const v = V(Math.random()-0.5, Math.random()*0.9, Math.random()-0.5).multiplyScalar(star ? 3 : 4.5);
@@ -1949,6 +1952,7 @@ function flight(dt){
 function worldTick(dt){
   swirl.rotation.z -= dt*2;
   if (plane.visible) props.forEach(p => p.rotation.z += dt*25);
+  mirror.visible = headWorld().distanceTo(mirror.position) < 7;
   dropBodies(dt); wallTick(dt);
   if (match.phase === 'island') chestTick(dt);
   brChestTick(dt);
@@ -2342,7 +2346,9 @@ function brTick(dt){
   match.tick -= dt;
   if (Math.hypot(head.x, head.z-BZ) > match.stormR && match.tick <= 0){ match.tick = 1; say('GET IN THE CIRCLE', 0.8); hurt(6); }
   for (const e of enemies){                                     // bots run in from the storm
-    if (!e.br || e.dead) continue;
+    if (!e.br) continue;
+    e.mesh.visible = Math.hypot(e.mesh.position.x-head.x, e.mesh.position.z-head.z) < 90;
+    if (e.dead) continue;
     const p = e.mesh.position, d = Math.hypot(p.x, p.z-BZ), limit = Math.max(8, match.stormR-2);
     if (d > limit){ p.x *= limit/d; p.z = BZ + (p.z-BZ)*limit/d; e.goal = null; }
   }
@@ -2359,6 +2365,7 @@ function brChestTick(dt){
     const close = Math.hypot(c.g.position.x-rig.position.x, c.g.position.z-rig.position.z) < 45;
     c.g.visible = match.br && close;
     if (!c.g.visible) continue;
+    c.sign.visible = !c.open && Math.hypot(c.g.position.x-rig.position.x, c.g.position.z-rig.position.z) < 12;
     c.top.rotation.x += ((c.open ? -1.9 : 0) - c.top.rotation.x) * Math.min(1, dt*8);
     if (c.open || match.phase !== 'br') continue;
     c.g.updateMatrixWorld(true);
@@ -2377,6 +2384,58 @@ const portal2 = new THREE.Group(); portal2.position.copy(PRACTICE); scene.add(po
 part(portal2, new THREE.TorusGeometry(1.25,0.14,12,48), glow(0x39d0ff), 0,1.35,0);
 part(portal2, new THREE.CircleGeometry(1.15,40), glow(0x1565c0,0.75), 0,1.35,0);
 const practiceSign = label('PRACTICE', 2.0, 0.5, '#0d47a1', 64); practiceSign.position.set(0,3.0,0); portal2.add(practiceSign);
+
+// ---------- Less lag: glue small parts that share a colour into one piece ----------
+function bake(group){
+  const same = new Map();
+  for (const c of [...group.children]){
+    if (c.isMesh && !c.isInstancedMesh && !c.children.length && c.visible && !Array.isArray(c.material)){
+      if (!same.has(c.material)) same.set(c.material, []);
+      same.get(c.material).push(c);
+    } else if (c.children.length) bake(c);
+  }
+  for (const [mat, list] of same){
+    if (list.length < 2) continue;
+    const geos = list.map(m => { m.updateMatrix(); const g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone(); g.applyMatrix4(m.matrix); return g; });
+    const out = new THREE.BufferGeometry();
+    for (const [name,size] of [['position',3],['normal',3],['uv',2]]){
+      const all = new Float32Array(geos.reduce((n,g) => n + g.attributes.position.count*size, 0));
+      let at = 0;
+      for (const g of geos){ if (g.attributes[name]) all.set(g.attributes[name].array, at); at += g.attributes.position.count*size; }
+      out.setAttribute(name, new THREE.BufferAttribute(all, size));
+    }
+    geos.forEach(g => g.dispose()); list.forEach(m => group.remove(m));
+    group.add(new THREE.Mesh(out, mat));
+  }
+}
+for (const k in weapons) bake(weapons[k].model);
+bake(plane);
+
+// ---------- Wall running: jump along a wall and keep going ----------
+let runTime = 0, stepWait = 0;
+function wallRun(dt){
+  const head = headWorld(), low = head.y - 0.25;
+  let n = null, near = 0.65, grounded = false;
+  for (const s of solids){
+    const b = s.box;
+    if (head.x < b.min.x-near || head.x > b.max.x+near || head.z < b.min.z-near || head.z > b.max.z+near) continue;
+    const x = THREE.MathUtils.clamp(head.x, b.min.x, b.max.x), z = THREE.MathUtils.clamp(head.z, b.min.z, b.max.z);
+    const d = Math.hypot(head.x-x, head.z-z);
+    if (d < 0.2 && b.max.y > head.y-0.8 && b.max.y < head.y-0.35) grounded = true;
+    else if (d > 0.01 && d < near && b.max.y-b.min.y > 1.2 && low > b.min.y && low < b.max.y){ near = d; n = V((head.x-x)/d, 0, (head.z-z)/d); }
+  }
+  if (grounded){ runTime = 0; return; }
+  if (!n || runTime > 2.5) return;
+  const into = vel.x*n.x + vel.z*n.z;
+  const along = V(vel.x - n.x*into, 0, vel.z - n.z*into), speed = along.length();
+  if (speed < 1.2 || into > 1.5) return;                    // too slow, or jumping away from it
+  if (runTime === 0){ vel.y = Math.max(vel.y, 1.2); tone(500,0.1,0.15,'triangle'); }
+  runTime += dt;
+  along.multiplyScalar(Math.max(speed, 3.8)/speed);
+  vel.x = along.x - n.x*0.4; vel.z = along.z - n.z*0.4;
+  vel.y = Math.max(vel.y, -0.35);
+  if ((stepWait -= dt) <= 0){ stepWait = 0.18; burst(400, 0.12); hands.forEach(h => pulse(h, 0.25, 20)); }
+}
 
 // ---------- Item menu (Y button) ----------
 const panel = new THREE.Group(); panel.visible = false; scene.add(panel);
@@ -2632,6 +2691,7 @@ renderer.setAnimationLoop(() => {
     else if (!knocked) planted = moveWithHands(dt);
     else for (const h of hands){ h.pos.copy(handTarget(h)); h.planted = false; vel.x = vel.z = 0; }
     punches(dt); brWalk(dt);
+    if (planted) runTime = 0; else if (!knocked) wallRun(dt);
     for (let i=0;i<3;i++) moveBody(dt/3, planted);
     if (match.br){ if (rig.position.y < -1.3 || rig.position.y > 40){ rig.position.set(0,0.2,BZ); vel.set(0,0,0); hands.forEach(h => h.fresh = true); } }
     else if (rig.position.y < (match.phase === 'island' ? -1.2 : -8) || rig.position.y > 12){ if (match.phase === 'island'){ rig.position.set(0,0,IZ+8); vel.set(0,0,0); hands.forEach(h => h.fresh = true); } else goToStart(); vel.set(0,0,0); hands.forEach(h => h.fresh = true); }
