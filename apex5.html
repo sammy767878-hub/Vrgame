@@ -16,7 +16,7 @@
 </script>
 </head>
 <body>
-<div id="info"><b style="font-size:22px">APEX ROYALE - VERSION 7</b><br>
+<div id="info"><b style="font-size:22px">APEX ROYALE - VERSION 8</b><br>
 Press <b>ENTER VR</b>, then <b>START</b> to look around. Press <b>Y</b> and pick <b>PLAY 1v1</b> to fight. Touch crates to get guns, ammo and shields. Stay inside the storm. First to 3 rounds wins.<br>
 Hold <b>GRIP</b> by your side for your gun. <b>TRIGGER</b> shoots. <b>A/X</b> reloads. <b>Y</b> menu. No friend? You fight a bot.
 <div style="margin-top:8px"><b>1v1 a friend you know</b><br>
@@ -818,7 +818,7 @@ addButton('START',  0.50,0.12,  0,  -0.11);
 function drawMenu(){
   title.g.fillStyle = '#10131f'; title.g.fillRect(0,0,620,100);
   title.g.fillStyle = '#ffd54a'; title.g.textAlign = 'center'; title.g.font = 'bold 44px sans-serif';
-  title.g.fillText(menuTitle, 310, 65); title.g.font = 'bold 22px sans-serif'; title.g.fillText('v7', 590, 85); title.tex.needsUpdate = true;
+  title.g.fillText(menuTitle, 310, 65); title.g.font = 'bold 22px sans-serif'; title.g.fillText('v8', 590, 85); title.tex.needsUpdate = true;
   for (const b of buttons){
     const g = b.g, on = b.id === picked;
     g.fillStyle = b.id==='START' ? '#1f9d46' : on ? '#ffd54a' : '#2b3247';
@@ -1016,12 +1016,19 @@ function drawUI(){
   g.fillText(String(opt.fov),611,69); g.fillText(String(opt.smooth),611,163); g.fillText(opt.dist.toFixed(1),611,340);
   ui.tex.needsUpdate = true;
 }
-function addLink(blob, name, text){
+function addLink(blob, name, text, saveNow=true){
+  const file = name.replace('.', '-' + Date.now() + '.');
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob); a.download = name.replace('.', '-' + Date.now() + '.'); a.textContent = text;
+  a.href = URL.createObjectURL(blob); a.download = file; a.textContent = text;
   a.style.cssText = 'display:block;margin-top:8px;padding:10px;background:#1f9d46;color:#fff;border-radius:8px;text-align:center';
   document.getElementById('videos').appendChild(a);
-  a.click();   // saves to Downloads right away; the button stays as a backup
+  if (saveNow) a.click();   // saves to Downloads right away; the button stays as a backup
+  const f = typeof File === 'function' ? new File([blob], file, {type:blob.type}) : null;
+  if (f && navigator.canShare?.({files:[f]})){
+    const b = document.createElement('button'); b.textContent = 'SHARE ' + text.replace('SAVE ','');
+    b.onclick = () => navigator.share({files:[f]}).catch(()=>{});
+    document.getElementById('videos').appendChild(b);
+  }
 }
 function startRecording(){
   try {
@@ -1034,7 +1041,9 @@ function startRecording(){
       stream.getTracks().forEach(t => t.stop());
       if (!chunks.length) return;
       videoCount++;
-      addLink(new Blob(chunks, {type:r.mimeType}), 'vrclip' + videoCount + (r.mimeType.includes('mp4') ? '.mp4' : '.webm'), 'SAVE VIDEO ' + videoCount);
+      const blob = new Blob(chunks, {type:r.mimeType});
+      addLink(blob, 'vrclip' + videoCount + (r.mimeType.includes('mp4') ? '.mp4' : '.webm'), 'SAVE VIDEO ' + videoCount);
+      keepClip(blob);
     };
     r.start(1000);
     r.video = video; recorder = r; recStart = performance.now(); tone(1000,0.1,0.15,'sine');
@@ -1885,13 +1894,100 @@ function flight(dt){
 function worldTick(dt){
   swirl.rotation.z -= dt*2;
   if (plane.visible) props.forEach(p => p.rotation.z += dt*25);
-  dropBodies(dt);
+  dropBodies(dt); wallTick(dt);
   if (match.phase === 'island') chestTick(dt);
   if (state === 'menu' && !panel.visible){
     const head = headWorld();
     if (Math.hypot(head.x-PORTAL.x, head.z-PORTAL.z) < 0.9) enterIsland();
   }
 }
+
+// ---------- Video gallery in spawn ----------
+const MAX_CLIPS = 10;
+const clips = [];                 // newest first: {id, blob}
+let clipAt = 0, clipDb = null, clipUrl = null, sureDelete = 0;
+const vid = document.createElement('video'); vid.playsInline = true; vid.loop = true; vid.preload = 'auto';
+const vidTex = new THREE.VideoTexture(vid); vidTex.colorSpace = THREE.SRGBColorSpace;
+const wall = new THREE.Group(); wall.position.set(7.2,0,LZ+5.5); wall.rotation.y = -Math.PI/2; scene.add(wall);
+part(wall, box(3.45,2.05,0.12,0.04), paint(0x241c38), 0,1.75,-0.08);
+const info2 = canvasPanel(3.2,1.8,640,360); info2.mesh.position.set(0,1.75,0); wall.add(info2.mesh);
+const movie = new THREE.Mesh(new THREE.PlaneGeometry(3.2,1.8), new THREE.MeshBasicMaterial({map:vidTex}));
+movie.position.set(0,1.75,0.005); movie.visible = false; wall.add(movie);
+const wallSign = label('MY VIDEOS', 1.8, 0.35, '#4b2a7b', 48); wallSign.position.set(0,3.0,0); wall.add(wallSign);
+const wallButtons = [['PREV',-1.14],['PLAY',-0.38],['NEXT',0.38],['DELETE',1.14]].map(([name,x]) => {
+  const mesh = label(name, 0.66, 0.3, name === 'DELETE' ? '#b3261e' : '#2d6cdf', 34); mesh.position.set(x,0.5,0.06); wall.add(mesh);
+  return {name, mesh, down:false};
+});
+function drawWall(){
+  const g = info2.g; g.fillStyle = '#0b0914'; g.fillRect(0,0,640,360);
+  g.fillStyle = '#fff'; g.textAlign = 'center'; g.font = 'bold 34px sans-serif';
+  if (!clips.length){
+    g.fillText('NO VIDEOS YET', 320, 160); g.font = '22px sans-serif';
+    g.fillText('Record with the game camera and they show up here', 320, 215);
+  } else {
+    g.fillText('VIDEO ' + (clips.length-clipAt) + ' OF ' + clips.length, 320, 160); g.font = '24px sans-serif';
+    g.fillText(sureDelete ? 'Touch DELETE again to remove it' : 'Touch PLAY with your hand', 320, 215);
+  }
+  info2.tex.needsUpdate = true;
+}
+function stopClip(){ vid.pause(); movie.visible = false; vid.removeAttribute('src'); if (clipUrl) URL.revokeObjectURL(clipUrl); clipUrl = null; drawWall(); }
+function playClip(){
+  if (movie.visible){ vid.paused ? vid.play() : vid.pause(); return; }
+  if (!clips.length) return;
+  clipUrl = URL.createObjectURL(clips[clipAt].blob); vid.src = clipUrl; vid.muted = false; movie.visible = true;
+  vid.play()?.catch(() => { vid.muted = true; vid.play()?.catch(stopClip); });
+}
+function clipStore(mode){ return clipDb.transaction('clips', mode).objectStore('clips'); }
+function keepClip(blob){
+  const c = {id:Date.now(), blob};
+  stopClip(); clips.unshift(c); clipAt = 0; drawWall();
+  if (!clipDb) return;
+  try {
+    clipStore('readwrite').put(c);
+    while (clips.length > MAX_CLIPS) clipStore('readwrite').delete(clips.pop().id);
+    drawWall();
+  } catch (e) { say('COULD NOT KEEP VIDEO'); }
+}
+function loadClips(){
+  if (typeof indexedDB === 'undefined') return;
+  const open = indexedDB.open('apexVideos', 1);
+  open.onupgradeneeded = () => open.result.createObjectStore('clips', {keyPath:'id'});
+  open.onsuccess = () => {
+    clipDb = open.result;
+    const all = clipStore('readonly').getAll();
+    all.onsuccess = () => {
+      const old = all.result.sort((a,b) => b.id-a.id);
+      clips.push(...old.filter(c => !clips.some(n => n.id === c.id)));
+      old.forEach((c,i) => addLink(c.blob, 'vrclip' + (c.blob.type.includes('mp4') ? '.mp4' : '.webm'), 'SAVE VIDEO from ' + new Date(c.id).toLocaleString(), false));
+      drawWall();
+    };
+  };
+}
+function pressWall(name, h){
+  pulse(h,0.5,40); tone(700,0.08,0.2,'triangle');
+  if (name === 'PLAY'){ sureDelete = 0; playClip(); return; }
+  if (name === 'DELETE'){
+    if (!clips.length) return;
+    if (!sureDelete){ sureDelete = 4; stopClip(); return; }
+    const [gone] = clips.splice(clipAt,1); if (clipDb) clipStore('readwrite').delete(gone.id);
+    sureDelete = 0; clipAt = Math.min(clipAt, Math.max(0, clips.length-1)); stopClip(); return;
+  }
+  sureDelete = 0;
+  if (clips.length) clipAt = (clipAt + (name === 'NEXT' ? 1 : -1) + clips.length) % clips.length;
+  stopClip();
+}
+function wallTick(dt){
+  if (sureDelete && (sureDelete -= dt) <= 0){ sureDelete = 0; drawWall(); }
+  if (state !== 'menu'){ if (movie.visible) stopClip(); return; }
+  wall.updateMatrixWorld(true);
+  for (const b of wallButtons){
+    const at = b.mesh.getWorldPosition(V());
+    const h = hands.find(x => x.source && x.pos.distanceTo(at) < 0.2);
+    if (h && !b.down && !panel.visible) pressWall(b.name, h);
+    b.down = !!h;
+  }
+}
+drawWall(); loadClips();
 
 // ---------- Item menu (Y button) ----------
 const panel = new THREE.Group(); panel.visible = false; scene.add(panel);
