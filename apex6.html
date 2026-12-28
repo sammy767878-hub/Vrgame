@@ -16,7 +16,7 @@
 </script>
 </head>
 <body>
-<div id="info"><b style="font-size:22px">APEX ROYALE - VERSION 6</b><br>
+<div id="info"><b style="font-size:22px">APEX ROYALE - VERSION 7</b><br>
 Press <b>ENTER VR</b>, then <b>START</b> to look around. Press <b>Y</b> and pick <b>PLAY 1v1</b> to fight. Touch crates to get guns, ammo and shields. Stay inside the storm. First to 3 rounds wins.<br>
 Hold <b>GRIP</b> by your side for your gun. <b>TRIGGER</b> shoots. <b>A/X</b> reloads. <b>Y</b> menu. No friend? You fight a bot.
 <div style="margin-top:8px"><b>1v1 a friend you know</b><br>
@@ -818,7 +818,7 @@ addButton('START',  0.50,0.12,  0,  -0.11);
 function drawMenu(){
   title.g.fillStyle = '#10131f'; title.g.fillRect(0,0,620,100);
   title.g.fillStyle = '#ffd54a'; title.g.textAlign = 'center'; title.g.font = 'bold 44px sans-serif';
-  title.g.fillText(menuTitle, 310, 65); title.g.font = 'bold 22px sans-serif'; title.g.fillText('v6', 590, 85); title.tex.needsUpdate = true;
+  title.g.fillText(menuTitle, 310, 65); title.g.font = 'bold 22px sans-serif'; title.g.fillText('v7', 590, 85); title.tex.needsUpdate = true;
   for (const b of buttons){
     const g = b.g, on = b.id === picked;
     g.fillStyle = b.id==='START' ? '#1f9d46' : on ? '#ffd54a' : '#2b3247';
@@ -1737,6 +1737,21 @@ function clearLoose(){
   splats.forEach(m => scene.remove(m)); splats.length = 0;
   if (typeof hands !== 'undefined') hands.forEach(h => h.drag = null);
 }
+const partyMats = [0xffd23f,0x3fd0ff,0xff5fb0,0x7cff5c,0xb07bff].map(c => new THREE.MeshBasicMaterial({color:c, side:THREE.DoubleSide}));
+const flake = new THREE.PlaneGeometry(0.035,0.055), starShape = new THREE.Shape();
+for (let i=0;i<10;i++){ const a = i*Math.PI/5, r = i%2 ? 0.025 : 0.065; starShape[i?'lineTo':'moveTo'](Math.sin(a)*r, Math.cos(a)*r); }
+const starGeo = new THREE.ShapeGeometry(starShape);
+function party(p){
+  for (let i=0;i<130;i++){
+    const star = i < 20;
+    const m = new THREE.Mesh(star ? starGeo : flake, partyMats[star ? 0 : i%partyMats.length]);
+    m.position.copy(p); m.rotation.set(Math.random()*6, Math.random()*6, Math.random()*6);
+    const v = V(Math.random()-0.5, Math.random()*0.9, Math.random()-0.5).multiplyScalar(star ? 3 : 4.5);
+    spawn(m, 0.9+Math.random()*0.9, v, 4);
+  }
+  tone(900,0.12,0.6,'square'); tone(260,0.3,0.5,'triangle'); burst(2500,0.8);
+  say('POP!', 1.2);
+}
 function grabBodies(h, gripDown){
   const q = h.ctrl.getWorldQuaternion(new THREE.Quaternion()), inv = q.clone().invert();
   const hold = (obj, extra) => Object.assign({obj, offset:obj.position.clone().sub(h.pos).applyQuaternion(inv), turn:inv.clone().multiply(obj.quaternion)}, extra);
@@ -1751,25 +1766,38 @@ function grabBodies(h, gripDown){
     }
     if (h.drag) pulse(h,0.5,40);
   }
-  if (!gripDown && h.drag){ if (h.drag.item) h.drag.item.speed = 0; h.drag = null; }
+  if (!gripDown && h.drag) h.drag = null;
   const d = h.drag; if (!d) return;
   if (d.pull){                                     // pull the head away and it pops off like a toy
     if (h.pos.distanceTo(d.from) < 0.3) return;
     const head = d.pull.head; d.pull.head = null;
     scene.attach(head);
-    const item = {obj:head, speed:0}; loose.push(item);
+    const item = {obj:head, v:V()}; loose.push(item);
     head.position.copy(h.pos); h.drag = hold(head, {item});
-    tone(420,0.15,0.4,'square'); burst(1200,0.4); sparks(h.pos, V(0,1,0), 10); pulse(h,1,90);
+    party(h.pos.clone()); pulse(h,1,300);
     return;
   }
+  const was = d.obj.position.clone(), now = performance.now();
   d.obj.position.copy(d.offset).applyQuaternion(q).add(h.pos);
   d.obj.quaternion.copy(q).multiply(d.turn);
+  if (d.item){
+    const dt = (now - (d.at ?? now))/1000;
+    if (dt > 0.001) d.item.v.lerp(d.obj.position.clone().sub(was).divideScalar(dt).clampLength(0,9), 0.5);
+    d.at = now;
+  }
 }
 function dropBodies(dt){                           // anything you let go of falls
   const held = o => hands.some(h => h.drag?.obj === o);
   for (const o of loose){
-    if (held(o.obj) || o.obj.position.y <= 0.16) continue;
-    o.speed += 9*dt; o.obj.position.y = Math.max(0.16, o.obj.position.y - o.speed*dt);
+    const p = o.obj.position, v = o.v;
+    if (held(o.obj) || (p.y <= 0.161 && v.lengthSq() < 0.01)) continue;
+    v.y -= 9*dt; p.addScaledVector(v, dt);
+    o.obj.rotation.x += v.z*4*dt; o.obj.rotation.z -= v.x*4*dt;
+    if (p.y < 0.16){
+      p.y = 0.16;
+      if (v.y < -0.8){ tone(180 - v.y*30, 0.1, Math.min(0.4, -v.y*0.08), 'sine'); v.y *= -0.7; v.x *= 0.85; v.z *= 0.85; }
+      else { v.y = 0; v.multiplyScalar(Math.max(0, 1-3*dt)); }
+    }
   }
   for (const bod of [...enemies, ...(npc ? [npc] : [])]){
     if (!bod.dead || held(bod.mesh)) continue;
